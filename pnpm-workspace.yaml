@@ -1,0 +1,6 @@
+onlyBuiltDependencies:
+  - esbuild
+  - core-js
+  - core-js-pure
+
+verifyDepsBeforeRun: false

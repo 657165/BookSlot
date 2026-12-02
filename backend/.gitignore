@@ -1,0 +1,18 @@
+# Python virtual environment
+.venv/
+
+# Python cache
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+
+# Environment files
+.env
+.env.*
+
+# SQLite database files
+*.db
+*.db-shm
+*.db-wal

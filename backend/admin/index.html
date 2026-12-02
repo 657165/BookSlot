@@ -1,0 +1,373 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>浙大一院预约挂号 · 排班维护后台</title>
+<style>
+  :root {
+    --bg: #f4f6fa; --card: #fff; --line: #e5e9f0; --text: #1f2733;
+    --muted: #7a8494; --brand: #1a73e8; --brand-d: #1557b0;
+    --ok: #16a34a; --warn: #f59e0b; --danger: #dc2626;
+    --shadow: 0 1px 3px rgba(20,40,80,.08), 0 4px 16px rgba(20,40,80,.05);
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+    font: 14px/1.5 -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif; }
+  header { background: linear-gradient(100deg, #1557b0, #1a73e8); color: #fff;
+    padding: 18px 28px; box-shadow: var(--shadow); }
+  header h1 { margin: 0; font-size: 19px; font-weight: 600; }
+  header p { margin: 4px 0 0; opacity: .82; font-size: 12px; }
+  .wrap { max-width: 1360px; margin: 22px auto; padding: 0 22px; }
+
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px,1fr));
+    gap: 14px; margin-bottom: 18px; }
+  .stat { background: var(--card); border-radius: 10px; padding: 15px 18px;
+    box-shadow: var(--shadow); border: 1px solid var(--line); }
+  .stat .n { font-size: 26px; font-weight: 700; color: var(--brand); }
+  .stat .l { color: var(--muted); font-size: 12px; margin-top: 2px; }
+
+  .panel { background: var(--card); border: 1px solid var(--line); border-radius: 10px;
+    box-shadow: var(--shadow); padding: 18px 20px; margin-bottom: 18px; }
+  .panel h2 { margin: 0 0 14px; font-size: 15px; font-weight: 600;
+    display: flex; align-items: center; justify-content: space-between; }
+  .filters { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
+  .field { display: flex; flex-direction: column; gap: 4px; }
+  .field label { color: var(--muted); font-size: 12px; }
+  select, input, button { font: inherit; }
+  select, input { border: 1px solid var(--line); border-radius: 6px; padding: 7px 10px;
+    background: #fff; color: var(--text); outline: none; min-width: 128px; }
+  select:focus, input:focus { border-color: var(--brand); box-shadow: 0 0 0 2px rgba(26,115,232,.14); }
+  .btn { border: 0; border-radius: 6px; padding: 8px 15px; cursor: pointer;
+    background: var(--brand); color: #fff; font-weight: 500; transition: .15s; }
+  .btn:hover { background: var(--brand-d); }
+  .btn.ghost { background: #eef2f9; color: var(--text); }
+  .btn.ghost:hover { background: #e2e8f3; }
+  .btn.danger { background: var(--danger); }
+  .btn.danger:hover { background: #b91c1c; }
+  .btn.sm { padding: 4px 9px; font-size: 12px; }
+  .btn:disabled { opacity: .55; cursor: not-allowed; }
+
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { padding: 9px 10px; border-bottom: 1px solid var(--line); text-align: left; }
+  th { background: #f8fafc; color: var(--muted); font-weight: 600; white-space: nowrap; }
+  tr:hover td { background: #fafcff; }
+  .tag { display: inline-block; padding: 2px 8px; border-radius: 10px; font-size: 11px; }
+  .tag.s1 { background: #dcfce7; color: #166534; }
+  .tag.s2 { background: #fee2e2; color: #991b1b; }
+  .tag.s3 { background: #fef3c7; color: #92400e; }
+  .ops { display: flex; gap: 5px; flex-wrap: wrap; }
+  .empty { text-align: center; color: var(--muted); padding: 34px; }
+
+  .mask { position: fixed; inset: 0; background: rgba(15,23,42,.45); display: none;
+    align-items: center; justify-content: center; z-index: 50; }
+  .mask.on { display: flex; }
+  .modal { background: #fff; border-radius: 12px; width: 520px; max-width: 94vw;
+    box-shadow: 0 20px 60px rgba(0,0,0,.25); overflow: hidden; }
+  .modal .hd { padding: 15px 20px; border-bottom: 1px solid var(--line);
+    font-weight: 600; display: flex; justify-content: space-between; align-items: center; }
+  .modal .hd .x { cursor: pointer; color: var(--muted); font-size: 20px; line-height: 1; }
+  .modal .bd { padding: 20px; }
+  .modal .ft { padding: 13px 20px; border-top: 1px solid var(--line);
+    display: flex; justify-content: flex-end; gap: 9px; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 13px; }
+  .full { grid-column: 1 / -1; }
+  .field input, .field select { width: 100%; }
+  .hint { color: var(--muted); font-size: 12px; margin-top: 8px; }
+  .checks { display: flex; gap: 18px; }
+
+  #toast { position: fixed; top: 18px; left: 50%; transform: translateX(-50%);
+    z-index: 99; display: none; }
+  #toast .inner { background: #1f2733; color: #fff; padding: 10px 20px;
+    border-radius: 8px; box-shadow: var(--shadow); }
+  #toast.err .inner { background: var(--danger); }
+</style>
+</head>
+<body>
+<header>
+  <h1>浙大一院预约挂号 · 排班维护后台</h1>
+  <p>独立管理端 :4000 · 与患者端共用同一 SQLite · 数据变更即时反映到患者端</p>
+</header>
+
+<div class="wrap">
+  <div class="stats" id="stats"></div>
+
+  <div class="panel">
+    <h2>
+      <span>排班查询</span>
+      <span>
+        <button class="btn" onclick="openBatch()">+ 批量生成排班</button>
+        <button class="btn ghost" onclick="loadAll()">刷新</button>
+      </span>
+    </h2>
+    <div class="filters">
+      <div class="field"><label>院区</label><select id="f-campus"><option value="">全部</option></select></div>
+      <div class="field"><label>科室</label><select id="f-dept"><option value="">全部</option></select></div>
+      <div class="field"><label>医生</label><select id="f-doctor"><option value="">全部</option></select></div>
+      <div class="field"><label>状态</label><select id="f-status">
+        <option value="">全部</option><option value="1">正常</option>
+        <option value="2">停诊</option><option value="3">已满</option></select></div>
+      <div class="field"><label>日期起</label><input type="date" id="f-from"></div>
+      <div class="field"><label>日期止</label><input type="date" id="f-to"></div>
+      <button class="btn" onclick="loadSchedules()">查询</button>
+    </div>
+  </div>
+
+  <div class="panel">
+    <h2><span>排班列表</span><span id="list-count" style="color:var(--muted);font-weight:400"></span></h2>
+    <div style="overflow-x:auto">
+      <table>
+        <thead><tr>
+          <th>排班ID</th><th>医生</th><th>科室</th><th>院区</th><th>日期</th>
+          <th>时段</th><th>诊室</th><th>号源(可约/已约/总数)</th><th>挂号费</th><th>状态</th><th>操作</th>
+        </tr></thead>
+        <tbody id="rows"><tr><td colspan="11" class="empty">加载中…</td></tr></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<!-- 批量生成弹窗 -->
+<div class="mask" id="m-batch">
+  <div class="modal">
+    <div class="hd"><span>批量生成排班</span><span class="x" onclick="closeMask('m-batch')">×</span></div>
+    <div class="bd">
+      <div class="grid2">
+        <div class="field full"><label>医生 *</label><select id="b-doctor"></select></div>
+        <div class="field"><label>开始日期 *</label><input type="date" id="b-from"></div>
+        <div class="field"><label>结束日期 *</label><input type="date" id="b-to"></div>
+        <div class="field"><label>每排班号源数</label><input type="number" id="b-total" value="6" min="1" max="24"></div>
+        <div class="field"><label>挂号费（留空取医生默认）</label><input type="number" id="b-fee" step="0.01" placeholder="留空=默认"></div>
+        <div class="field"><label>诊室</label><input type="text" id="b-room" placeholder="如 门诊3楼305"></div>
+        <div class="field full"><label>出诊时段</label>
+          <div class="checks">
+            <label><input type="checkbox" id="b-am" checked> 上午 08:00-11:00</label>
+            <label><input type="checkbox" id="b-pm" checked> 下午 13:30-16:30</label>
+          </div>
+        </div>
+      </div>
+      <div class="hint">系统按 PB+日期+医生+时段 生成排班 ID，已存在的自动跳过（幂等），单次最多 60 天。</div>
+    </div>
+    <div class="ft">
+      <button class="btn ghost" onclick="closeMask('m-batch')">取消</button>
+      <button class="btn" onclick="doBatch()">生成</button>
+    </div>
+  </div>
+</div>
+
+<!-- 编辑弹窗 -->
+<div class="mask" id="m-edit">
+  <div class="modal">
+    <div class="hd"><span>编辑排班</span><span class="x" onclick="closeMask('m-edit')">×</span></div>
+    <div class="bd">
+      <div class="grid2">
+        <div class="field full"><label>排班 ID</label><input id="e-id" disabled></div>
+        <div class="field"><label>诊室</label><input type="text" id="e-room"></div>
+        <div class="field"><label>挂号费</label><input type="number" id="e-fee" step="0.01"></div>
+      </div>
+    </div>
+    <div class="ft">
+      <button class="btn ghost" onclick="closeMask('m-edit')">取消</button>
+      <button class="btn" onclick="doEdit()">保存</button>
+    </div>
+  </div>
+</div>
+
+<!-- 号源抽屉 -->
+<div class="mask" id="m-slots">
+  <div class="modal" style="width:640px">
+    <div class="hd"><span id="s-title">号源明细</span><span class="x" onclick="closeMask('m-slots')">×</span></div>
+    <div class="bd" style="max-height:60vh;overflow:auto">
+      <table><thead><tr><th>序号</th><th>时段</th><th>状态</th><th>预约单号</th></tr></thead>
+        <tbody id="s-rows"></tbody></table>
+    </div>
+    <div class="ft"><button class="btn ghost" onclick="closeMask('m-slots')">关闭</button></div>
+  </div>
+</div>
+
+<div id="toast"><div class="inner" id="toast-msg"></div></div>
+
+<script>
+const $ = id => document.getElementById(id);
+let CAT = { campuses: [], departments: [], doctors: [] };
+let CURRENT = [];
+
+async function api(path, opts = {}) {
+  const r = await fetch(path, {
+    method: opts.method || 'GET',
+    headers: { 'Content-Type': 'application/json' },
+    body: opts.body ? JSON.stringify(opts.body) : undefined
+  });
+  let data;
+  try { data = await r.json(); } catch (e) { data = null; }
+  if (!r.ok) throw new Error((data && (data.message || (data.detail && data.detail.message))) || ('HTTP ' + r.status));
+  return data;
+}
+
+function toast(msg, err = false) {
+  const t = $('toast');
+  $('toast-msg').textContent = msg;
+  t.className = err ? 'err' : '';
+  t.style.display = 'block';
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => t.style.display = 'none', 2600);
+}
+
+function fillSelect(sel, items, valueKey, labelFn, keepEmpty = true) {
+  sel.innerHTML = (keepEmpty ? '<option value="">全部</option>' : '') +
+    items.map(x => `<option value="${x[valueKey]}">${labelFn(x)}</option>`).join('');
+}
+
+async function loadCatalog() {
+  CAT = await api('/admin/catalog');
+  fillSelect($('f-campus'), CAT.campuses, 'campus_id', x => x.campus_name);
+  fillSelect($('f-dept'), CAT.departments, 'dept_id', x => x.dept_name);
+  fillSelect($('f-doctor'), CAT.doctors, 'doctor_id', x => `${x.doctor_name}（${x.title || ''}）`);
+  fillSelect($('b-doctor'), CAT.doctors, 'doctor_id',
+    x => `${x.doctor_name} · ${x.dept_name} · ${x.campus_name}`, false);
+  // 联动：选院区过滤科室/医生
+  $('f-campus').onchange = () => {
+    const cid = $('f-campus').value;
+    fillSelect($('f-dept'), CAT.departments.filter(d => !cid || d.campus_id === cid), 'dept_id', x => x.dept_name);
+    fillSelect($('f-doctor'), CAT.doctors.filter(d => !cid || d.campus_id === cid), 'doctor_id',
+      x => `${x.doctor_name}（${x.title || ''}）`);
+  };
+}
+
+async function loadStats() {
+  const s = await api('/admin/stats');
+  $('stats').innerHTML = [
+    ['排班总数', s.schedules], ['号源总数', s.slots], ['可约号源', s.available_slots],
+    ['停诊排班', s.stopped], ['有效预约', s.appointments]
+  ].map(([l, n]) => `<div class="stat"><div class="n">${n}</div><div class="l">${l}</div></div>`).join('');
+}
+
+async function loadSchedules() {
+  const q = new URLSearchParams();
+  [['campus_id','f-campus'],['dept_id','f-dept'],['doctor_id','f-doctor'],
+   ['schedule_status','f-status'],['date_from','f-from'],['date_to','f-to']].forEach(([k, id]) => {
+    if ($(id).value) q.set(k, $(id).value);
+  });
+  CURRENT = await api('/admin/schedules?' + q.toString());
+  $('list-count').textContent = `共 ${CURRENT.length} 条`;
+  if (!CURRENT.length) {
+    $('rows').innerHTML = '<tr><td colspan="11" class="empty">没有符合条件的排班</td></tr>';
+    return;
+  }
+  $('rows').innerHTML = CURRENT.map(s => {
+    const tagCls = 's' + s.schedule_status;
+    const stopBtn = s.schedule_status === '2'
+      ? `<button class="btn sm ghost" onclick="setStatus('${s.schedule_id}','1')">复诊</button>`
+      : `<button class="btn sm ghost" onclick="setStatus('${s.schedule_id}','2')">停诊</button>`;
+    return `<tr>
+      <td style="font-size:11px;color:var(--muted)">${s.schedule_id}</td>
+      <td>${s.doctor_name} <span style="color:var(--muted)">${s.title || ''}</span></td>
+      <td>${s.dept_name}</td><td>${s.campus_name}</td>
+      <td>${s.visit_date}</td><td>${s.period_name}</td><td>${s.room_no || '-'}</td>
+      <td>${s.remain_count} / ${s.booked_count} / ${s.total_count}</td>
+      <td>¥${Number(s.reg_fee || 0).toFixed(2)}</td>
+      <td><span class="tag ${tagCls}">${s.status_name}</span></td>
+      <td><div class="ops">
+        <button class="btn sm ghost" onclick="showSlots('${s.schedule_id}')">号源</button>
+        <button class="btn sm ghost" onclick="openEdit('${s.schedule_id}')">编辑</button>
+        ${stopBtn}
+        <button class="btn sm danger" onclick="delSchedule('${s.schedule_id}')">删除</button>
+      </div></td>
+    </tr>`;
+  }).join('');
+}
+
+async function loadAll() {
+  try { await Promise.all([loadStats(), loadSchedules()]); }
+  catch (e) { toast(e.message, true); }
+}
+
+function openBatch() {
+  const d = new Date(); d.setDate(d.getDate() + 1);
+  $('b-from').value = d.toISOString().slice(0, 10);
+  const d2 = new Date(d); d2.setDate(d2.getDate() + 6);
+  $('b-to').value = d2.toISOString().slice(0, 10);
+  openMask('m-batch');
+}
+
+async function doBatch() {
+  const periods = [];
+  if ($('b-am').checked) periods.push('A');
+  if ($('b-pm').checked) periods.push('P');
+  const body = {
+    doctor_id: $('b-doctor').value,
+    date_from: $('b-from').value,
+    date_to: $('b-to').value,
+    periods,
+    total_count: Number($('b-total').value) || 6,
+    room_no: $('b-room').value.trim()
+  };
+  if ($('b-fee').value !== '') body.reg_fee = Number($('b-fee').value);
+  if (!body.doctor_id || !body.date_from || !body.date_to || !periods.length) {
+    toast('请填完整医生、日期和时段', true); return;
+  }
+  try {
+    const r = await api('/admin/schedules/batch', { method: 'POST', body });
+    closeMask('m-batch');
+    toast(`生成 ${r.created} 条排班 / ${r.slots} 个号源，跳过 ${r.skipped}`);
+    loadAll();
+  } catch (e) { toast(e.message, true); }
+}
+
+function openEdit(id) {
+  const s = CURRENT.find(x => x.schedule_id === id);
+  if (!s) return;
+  $('e-id').value = id;
+  $('e-room').value = s.room_no || '';
+  $('e-fee').value = s.reg_fee;
+  openMask('m-edit');
+}
+
+async function doEdit() {
+  const body = { room_no: $('e-room').value.trim(), reg_fee: Number($('e-fee').value) };
+  try {
+    await api('/admin/schedules/' + encodeURIComponent($('e-id').value), { method: 'PUT', body });
+    closeMask('m-edit'); toast('已保存'); loadAll();
+  } catch (e) { toast(e.message, true); }
+}
+
+async function setStatus(id, status) {
+  try {
+    await api('/admin/schedules/' + encodeURIComponent(id) + '/status',
+      { method: 'PATCH', body: { status } });
+    toast(status === '2' ? '已停诊' : '已复诊'); loadAll();
+  } catch (e) { toast(e.message, true); }
+}
+
+async function delSchedule(id) {
+  if (!confirm('确认删除排班 ' + id + '？有有效预约的排班不能删除。')) return;
+  try {
+    await api('/admin/schedules/' + encodeURIComponent(id), { method: 'DELETE' });
+    toast('已删除'); loadAll();
+  } catch (e) { toast(e.message, true); }
+}
+
+async function showSlots(id) {
+  try {
+    const slots = await api('/admin/schedules/' + encodeURIComponent(id) + '/slots');
+    const st = { '0': '可约', '1': '已占用', '2': '已释放' };
+    $('s-title').textContent = '号源明细 · ' + id;
+    $('s-rows').innerHTML = slots.map(s => `<tr>
+      <td>${s.slot_no}</td><td>${s.slot_time || '-'}</td>
+      <td>${st[s.slot_status] || s.slot_status}</td>
+      <td style="font-size:11px;color:var(--muted)">${s.appointment_id || '-'}</td>
+    </tr>`).join('') || '<tr><td colspan="4" class="empty">暂无号源</td></tr>';
+    openMask('m-slots');
+  } catch (e) { toast(e.message, true); }
+}
+
+function openMask(id) { $(id).classList.add('on'); }
+function closeMask(id) { $(id).classList.remove('on'); }
+document.querySelectorAll('.mask').forEach(m => m.addEventListener('click', e => {
+  if (e.target === m) m.classList.remove('on');
+}));
+
+loadCatalog().then(loadAll).catch(e => toast('加载失败：' + e.message, true));
+</script>
+</body>
+</html>

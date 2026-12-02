@@ -1,0 +1,24 @@
+{
+  "pages": [
+    { "path": "pages/index/index", "style": { "navigationBarTitleText": "浙大一院预约挂号", "enablePullDownRefresh": false } },
+    { "path": "pages/notice/notice", "style": { "navigationBarTitleText": "预约挂号须知" } },
+    { "path": "pages/department/department", "style": { "navigationBarTitleText": "选择院区科室" } },
+    { "path": "pages/doctors/doctors", "style": { "navigationBarTitleText": "选择医生" } },
+    { "path": "pages/schedule/schedule", "style": { "navigationBarTitleText": "选择就诊时间" } },
+    { "path": "pages/confirm/confirm", "style": { "navigationBarTitleText": "确认预约信息" } },
+    { "path": "pages/success/success", "style": { "navigationBarTitleText": "预约成功" } },
+    { "path": "pages/appointments/appointments", "style": { "navigationBarTitleText": "我的预约" } },
+    { "path": "pages/appointment-detail/appointment-detail", "style": { "navigationBarTitleText": "预约详情" } },
+    { "path": "pages/patients/patients", "style": { "navigationBarTitleText": "就诊人管理" } },
+    { "path": "pages/patient-edit/patient-edit", "style": { "navigationBarTitleText": "编辑就诊人" } },
+    { "path": "pages/messages/messages", "style": { "navigationBarTitleText": "消息通知" } },
+    { "path": "pages/mine/mine", "style": { "navigationBarTitleText": "个人中心" } }
+  ],
+  "globalStyle": {
+    "navigationBarTextStyle": "white",
+    "navigationBarTitleText": "浙大一院预约挂号",
+    "navigationBarBackgroundColor": "#1a6fb5",
+    "backgroundColor": "#f4f7fa",
+    "app-plus": { "background": "#f4f7fa" }
+  }
+}

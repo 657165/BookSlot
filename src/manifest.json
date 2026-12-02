@@ -1,0 +1,19 @@
+{
+  "name": "浙大一院预约挂号",
+  "appid": "",
+  "description": "浙大一院门诊预约挂号系统原型",
+  "versionName": "1.0.0",
+  "versionCode": "100",
+  "transformPx": false,
+  "h5": {
+    "devServer": { "port": 5000, "https": false },
+    "title": "浙大一院预约挂号",
+    "router": { "mode": "hash", "base": "./" }
+  },
+  "mp-weixin": {
+    "appid": "",
+    "setting": { "urlCheck": false, "es6": true, "postcss": true },
+    "usingComponents": true
+  },
+  "vueVersion": "3"
+}
