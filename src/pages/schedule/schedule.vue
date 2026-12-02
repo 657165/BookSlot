@@ -149,7 +149,9 @@ export default {
       }
       this.flow.slotId = s.slot_id
       this.flow.scheduleId = s.schedule_id
-      // 记录当前乐观锁版本，提交时校验是否被抢占
+      // 记录号源级乐观锁版本：提交时校验这个号源是否被抢占。
+      // 用号源版本而非排班版本，保证同排班下其他号源被抢不影响本请求。
+      this.flow.slotVersion = s.version || 1
       const schedule = db().t_schedule.find(x => x.schedule_id === s.schedule_id)
       this.flow.version = schedule ? schedule.version : 0
     },

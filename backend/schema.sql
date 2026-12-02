@@ -77,12 +77,15 @@ CREATE INDEX IF NOT EXISTS idx_schedule_date ON t_schedule(visit_date);
 
 -- 5. 号源明细表
 -- appointment_id 为循环外键：t_appointment.slot_id 指向本表，本列回填预约单。
+-- version 为「号源级」乐观锁：抢号时校验本号源的版本，避免同一排班下
+-- 不同号源互相踩踏（排班级 version 会把并发抢不同号源的请求误判为冲突）。
 CREATE TABLE IF NOT EXISTS t_slot (
   slot_id        TEXT PRIMARY KEY,
   schedule_id    TEXT NOT NULL REFERENCES t_schedule(schedule_id),
   slot_no        INTEGER NOT NULL,
   slot_time      TEXT,
   slot_status    TEXT NOT NULL DEFAULT '0',
+  version        INTEGER NOT NULL DEFAULT 1,
   appointment_id TEXT REFERENCES t_appointment(appointment_id),
   lock_time      TEXT,
   create_time    TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -91,29 +94,50 @@ CREATE TABLE IF NOT EXISTS t_slot (
 );
 CREATE INDEX IF NOT EXISTS idx_slot_schedule ON t_slot(schedule_id, slot_status);
 
--- 6. 患者信息表
--- 文档将 account_no 标为 UK，但业务语义是"一个账号绑定多名就诊人"，
--- 故此处按 account_no 普通索引落地；id_card_no 仍保持唯一。
+-- 6. 患者信息表（自然人：身份证唯一，一人一条）
+-- 账号相关字段（account_no / relation / pwd_hash）已剥离到 t_account 与 t_account_patient：
+--   relation 描述的是「这个人相对某个账号」的关系，同一人在不同账号下不同，不能存为本体属性。
 CREATE TABLE IF NOT EXISTS t_patient (
   patient_id     TEXT PRIMARY KEY,
-  account_no     TEXT NOT NULL,
   patient_name   TEXT NOT NULL,
   id_card_no     TEXT NOT NULL UNIQUE,
   phone          TEXT NOT NULL,
   gender         TEXT,
   birth_date     TEXT,
-  relation       TEXT NOT NULL DEFAULT '1',
-  pwd_hash       TEXT,
   patient_status TEXT NOT NULL DEFAULT '1',
   create_time    TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
-CREATE INDEX IF NOT EXISTS idx_patient_account ON t_patient(account_no);
+CREATE INDEX IF NOT EXISTS idx_patient_phone ON t_patient(phone);
 
--- 7. 就诊卡表
+-- 6.1 账号表（手机号即账号，登录凭证）
+CREATE TABLE IF NOT EXISTS t_account (
+  account_no     TEXT PRIMARY KEY,
+  id_card_no     TEXT NOT NULL UNIQUE,        -- 一人只能注册一个账号
+  pwd_hash       TEXT NOT NULL,
+  account_status TEXT NOT NULL DEFAULT '1',   -- 1正常 2冻结
+  last_login     TEXT,
+  create_time    TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+-- 6.2 账号-就诊人绑定表（一个账号可绑多名就诊人；同一人可被多个账号绑定）
+CREATE TABLE IF NOT EXISTS t_account_patient (
+  account_no  TEXT NOT NULL REFERENCES t_account(account_no),
+  patient_id  TEXT NOT NULL REFERENCES t_patient(patient_id),
+  relation    TEXT NOT NULL DEFAULT '2',      -- 1本人 2家属 3朋友
+  is_default  TEXT NOT NULL DEFAULT '0',      -- 1=该账号的默认就诊人
+  bind_time   TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (account_no, patient_id)
+);
+CREATE INDEX IF NOT EXISTS idx_ap_patient ON t_account_patient(patient_id);
+-- 一个账号最多一个「本人就诊人」（DB 层强约束，防并发重复）
+CREATE UNIQUE INDEX IF NOT EXISTS idx_ap_self_unique
+  ON t_account_patient(account_no) WHERE relation='1';
+
+-- 7. 就诊卡表（按身份证一人一卡）
 CREATE TABLE IF NOT EXISTS t_patient_card (
   card_id      TEXT PRIMARY KEY,
   card_no      TEXT NOT NULL UNIQUE,
-  patient_id   TEXT NOT NULL REFERENCES t_patient(patient_id),
+  patient_id   TEXT NOT NULL UNIQUE REFERENCES t_patient(patient_id),
   card_type    TEXT NOT NULL DEFAULT '1',
   campus_id    TEXT REFERENCES t_campus(campus_id),
   balance      NUMERIC NOT NULL DEFAULT 0,
@@ -218,4 +242,17 @@ CREATE TABLE IF NOT EXISTS t_operation_log (
   remark         TEXT,
   create_time    TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+
+-- 13. 管理员账号表（后台管理端鉴权）
+CREATE TABLE IF NOT EXISTS t_admin (
+  admin_id     TEXT PRIMARY KEY,
+  username     TEXT NOT NULL UNIQUE,
+  pwd_hash     TEXT NOT NULL,
+  real_name    TEXT NOT NULL DEFAULT '系统管理员',
+  role         TEXT NOT NULL DEFAULT 'admin',
+  status       TEXT NOT NULL DEFAULT '1',
+  last_login   TEXT,
+  create_time  TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_admin_username ON t_admin(username);
 CREATE INDEX IF NOT EXISTS idx_log_biz ON t_operation_log(biz_type, biz_id);

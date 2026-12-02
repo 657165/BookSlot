@@ -19,7 +19,8 @@ SCHEMA_PATH = BASE_DIR / "schema.sql"
 DROP_ORDER = [
     "t_operation_log", "t_notification", "t_payment", "t_cancel_record",
     "t_appointment", "t_slot", "t_schedule", "t_patient_card",
-    "t_patient", "t_doctor", "t_department", "t_campus",
+    "t_account_patient", "t_account", "t_patient",
+    "t_admin", "t_doctor", "t_department", "t_campus",
 ]
 
 
@@ -51,13 +52,19 @@ def transaction(conn: sqlite3.Connection):
 
 
 def init_db(force: bool = False) -> None:
-    """建库；force=True 时先清空 12 张表再重建。"""
+    """建库；force=True 时先清空业务表再重建。
+
+    注意：t_slot.appointment_id ↔ t_appointment.slot_id 是循环外键，
+    DROP 时必须临时关闭外键约束，否则 IntegrityError。
+    """
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     conn = connect()
     try:
         if force:
+            conn.execute("PRAGMA foreign_keys = OFF")
             for table in DROP_ORDER:
                 conn.execute(f"DROP TABLE IF EXISTS {table}")
+            conn.execute("PRAGMA foreign_keys = ON")
         conn.executescript(SCHEMA_PATH.read_text(encoding="utf-8"))
     finally:
         conn.close()

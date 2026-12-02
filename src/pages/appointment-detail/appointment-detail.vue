@@ -21,8 +21,18 @@
       <view class="info-row"><text class="label">就诊时段</text><text class="val">{{ periodName(a.visit_period) }} {{ a.slot_time }}（第{{ a.slot_no }}号）</text></view>
       <view class="info-row"><text class="label">诊室</text><text class="val">{{ schedule.room_no }}</text></view>
       <view class="info-row"><text class="label">挂号费</text><text class="val fee">¥{{ a.reg_fee ? a.reg_fee.toFixed(2) : '0.00' }}</text></view>
-      <view class="info-row"><text class="label">支付状态</text><text class="val">{{ payLabel(a.pay_status) }}</text></view>
+      <view class="info-row"><text class="label">支付状态</text><text class="val" :class="{ fee: a.pay_status === '0' }">{{ payLabel(a.pay_status) }}</text></view>
+      <view class="info-row" v-if="a.appoint_status === '0' && a.pay_status === '0'">
+        <text class="label">剩余支付时间</text>
+        <text class="val countdown" :class="{ expired }">{{ expired ? '已超时' : countdownText }}</text>
+      </view>
 
+      <view class="tip-box pay-tip" v-if="a.appoint_status === '0' && a.pay_status === '0' && !expired">
+        该预约尚未支付，请在 <text class="hl">{{ countdownText }}</text> 内完成缴费，超时号源将被自动释放。
+      </view>
+      <view class="tip-box pay-tip expired-tip" v-if="a.appoint_status === '0' && a.pay_status === '0' && expired">
+        支付已超时，号源将被自动释放，请重新预约。
+      </view>
       <view class="tip-box" v-if="a.appoint_status === '0'">
         如需取消，请在就诊日前一天24:00前办理。取消后号源将实时释放，逾期不可线上取消。
       </view>
@@ -33,7 +43,8 @@
 
     <view class="bottom-bar" v-if="a.appointment_id">
       <button class="ghost-btn" @tap="go('/pages/appointments/appointments')">返回列表</button>
-      <button class="danger-btn" v-if="a.appoint_status === '0' && canCancel" @tap="openCancel">取消预约</button>
+      <button class="primary-btn" v-if="a.appoint_status === '0' && a.pay_status === '0'" @tap="goPay">去支付 ¥{{ a.reg_fee }}</button>
+      <button class="danger-btn" v-else-if="a.appoint_status === '0' && canCancel" @tap="openCancel">取消预约</button>
       <button class="disabled-btn" v-else-if="a.appoint_status === '0'">超过取消时限</button>
     </view>
 
@@ -60,13 +71,19 @@
 import { db } from '../../utils/db'
 import store from '../../store'
 
+// 与后端兜底清理口径一致
+const PAY_TIMEOUT_MINUTES = 15
+
 export default {
   data() {
     return {
       id: '',
       showCancelModal: false,
       cancelReason: '',
-      cancelling: false
+      cancelling: false,
+      now: Date.now(),
+      timer: null,
+      PAY_TIMEOUT_MINUTES
     }
   },
   computed: {
@@ -76,11 +93,57 @@ export default {
     campus() { return db().t_campus.find(c => c.campus_id === this.a.campus_id) || {} },
     dept() { return db().t_department.find(d => d.dept_id === this.a.dept_id) || {} },
     doctor() { return db().t_doctor.find(d => d.doctor_id === this.a.doctor_id) || {} },
-    canCancel() { return !!this.a.visit_date && Date.now() < new Date(this.a.visit_date + 'T00:00:00').getTime() }
+    canCancel() { return !!this.a.visit_date && Date.now() < new Date(this.a.visit_date + 'T00:00:00').getTime() },
+    /** 待支付单的剩余毫秒（下单时间 + 15 分钟） */
+    remainMs() {
+      const t = this.a.appoint_time
+      if (!t) return 0
+      const start = new Date(t).getTime()
+      if (Number.isNaN(start)) return 0
+      return start + PAY_TIMEOUT_MINUTES * 60 * 1000 - this.now
+    },
+    expired() {
+      if (!this.a.appointment_id) return false
+      if (this.a.pay_status !== '0') return false
+      // 后端已作废（号源被释放）也算超时
+      if (this.a.appoint_status === '1') return true
+      return this.remainMs <= 0
+    },
+    countdownText() {
+      const s = Math.max(0, Math.floor(this.remainMs / 1000))
+      const m = Math.floor(s / 60)
+      const sec = s % 60
+      return `${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}`
+    }
   },
   onLoad(options) { this.id = options.id || '' },
+  // 详情页每次展示都刷新：可能已被后台超时释放、已支付或已被取消
+  onShow() {
+    store.refresh()
+    this.startTimer()
+  },
+  onHide() { this.stopTimer() },
+  onUnload() { this.stopTimer() },
   methods: {
+    startTimer() {
+      this.stopTimer()
+      this.now = Date.now()
+      this.timer = setInterval(() => {
+        this.now = Date.now()
+        // 超时瞬间再刷一次数据，拿到后端真实状态
+        if (this.expired && this.a.pay_status === '0') {
+          store.refresh()
+        }
+      }, 1000)
+    },
+    stopTimer() {
+      if (this.timer) {
+        clearInterval(this.timer)
+        this.timer = null
+      }
+    },
     go(url) { uni.navigateTo({ url }) },
+    goPay() { uni.navigateTo({ url: '/pages/payment/payment?id=' + this.id }) },
     statusLabel(s) { return { '0': '待就诊', '1': '已取消', '2': '已过期', '3': '已冻结' }[s] || '未知' },
     payLabel(s) { return { '0': '待支付', '1': '已支付', '2': '已退费', '3': '无需支付' }[s] || '-' },
     periodName(p) { return p === 'A' ? '上午' : p === 'P' ? '下午' : '夜间' },
@@ -134,6 +197,12 @@ export default {
 .divider { height: 2rpx; background: #edf1f5; margin: 24rpx 0; }
 .tip-box { background: #fff8e8; color: #b7791f; font-size: 22rpx; line-height: 1.6; padding: 20rpx; border-radius: 10rpx; margin-top: 24rpx; }
 .tip-box.cancel-tip { background: #f3f4f6; color: #6b7280; }
+.tip-box.pay-tip { background: #fdeaea; color: #c53030; font-weight: 600; }
+.tip-box.pay-tip.expired-tip { background: #f3f4f6; color: #6b7280; }
+.tip-box .hl { color: #e15454; font-family: monospace; font-size: 26rpx; }
+.val.countdown { color: #e15454; font-family: monospace; font-size: 26rpx; }
+.val.countdown.expired { color: #9ca3af; }
+.primary-btn { flex: 1; background: #1a6fb5; color: #fff; border: none; border-radius: 12rpx; height: 84rpx; line-height: 84rpx; font-size: 28rpx; font-weight: 600; }
 .bottom-bar { position: fixed; left: 0; right: 0; bottom: 0; background: #fff; padding: 20rpx 24rpx calc(20rpx + env(safe-area-inset-bottom)); display: flex; gap: 20rpx; z-index: 10; }
 .ghost-btn { flex: 1; background: #fff; color: #1a6fb5; border: 2rpx solid #1a6fb5; border-radius: 12rpx; height: 84rpx; line-height: 80rpx; font-size: 27rpx; }
 .danger-btn { flex: 1; background: #fff; color: #e15454; border: 2rpx solid #e15454; border-radius: 12rpx; height: 84rpx; line-height: 80rpx; font-size: 27rpx; }

@@ -14,9 +14,9 @@ from contextlib import asynccontextmanager
 from datetime import date, timedelta
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -24,7 +24,10 @@ if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
 
 from database import connect, init_db, now_iso, rows_to_dicts, transaction  # noqa: E402
+from routers.auth import AdminLoginIn, admin_login, admin_me, current_admin  # noqa: E402
+from seed import ensure_admin_account  # noqa: E402
 from services import _log  # noqa: E402
+from auth import bearer_token, decode_token  # noqa: E402
 
 ADMIN_DIR = BASE_DIR / "admin"
 
@@ -55,6 +58,7 @@ def _schedule_view(row) -> dict:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()
+    ensure_admin_account()
     yield
 
 
@@ -69,6 +73,23 @@ app.add_middleware(
     allow_origins=["*"], allow_credentials=True,
     allow_methods=["*"], allow_headers=["*"],
 )
+
+
+# 统一鉴权中间件：/admin 页面与其登录接口放行；其余 /admin/* API 要求 admin Token。
+@app.middleware("http")
+async def admin_auth_middleware(request, call_next):
+    path = request.url.path
+    open_paths = ("/admin", "/admin/", "/admin/auth/login", "/admin/auth/me",
+                  "/", "/docs", "/openapi.json")
+    if path.startswith("/admin") and path not in open_paths:
+        payload = decode_token(bearer_token(request.headers.get("authorization")))
+        if not payload or payload.get("role") != "admin":
+            return JSONResponse(
+                status_code=401,
+                content={"detail": {"code": "UNAUTHORIZED", "message": "未登录或登录已过期"}},
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+    return await call_next(request)
 
 
 # ---------------------------------------------------------------- 请求体
@@ -104,9 +125,21 @@ def root():
         "name": "浙大一院预约挂号系统 · 后台管理",
         "ui": "/admin",
         "docs": "/docs",
+        "auth": "/admin/auth/login",
         "api": ["/admin/catalog", "/admin/schedules", "/admin/schedules/batch",
                 "/admin/schedules/{id}", "/admin/schedules/{id}/status", "/admin/stats"],
     }
+
+
+# ---------------------------------------------------------------- 管理员认证（放行）
+@app.post("/admin/auth/login")
+def login(payload: AdminLoginIn):
+    return admin_login(payload)
+
+
+@app.get("/admin/auth/me")
+def me(user: dict = Depends(current_admin)):
+    return admin_me(user)
 
 
 # ---------------------------------------------------------------- 元数据

@@ -3,10 +3,9 @@ import store from './store'
 
 export default {
   onLaunch() {
-    // 应用启动时从 FastAPI 拉取全部业务表到 reactive 缓存。
-    // 页面 computed 读的是同一份 reactive 数组，数据到达后自动刷新，
-    // 因此这里不阻塞首屏渲染；网络失败时 store.state.error 会记录原因。
-    store.bootstrap()
+    // 启动先校验 token：有效则自动拉业务数据，无效则由登录页接管。
+    // App.onLaunch 早于页面渲染，未登录时首屏是登录页，不会看到空数据。
+    store.initAuth()
   }
 }
 </script>

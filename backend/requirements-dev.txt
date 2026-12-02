@@ -1,0 +1,3 @@
+# 测试/开发依赖（运行 auth_e2e.py 等 TestClient 验证脚本时需要）
+-r requirements.txt
+httpx>=0.27

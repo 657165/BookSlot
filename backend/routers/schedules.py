@@ -4,6 +4,7 @@ from __future__ import annotations
 from fastapi import APIRouter, HTTPException, Query
 
 from database import connect, rows_to_dicts
+from services import expire_unpaid_appointments
 
 router = APIRouter(prefix="", tags=["排班与号源"])
 
@@ -59,6 +60,9 @@ def get_schedule(schedule_id: str):
 
 @router.get("/slots")
 def list_slots(schedule_id: str = Query(...), only_available: bool = Query(False)):
+    # 惰性校验：先把该排班下超时未支付的预约作废，保证返回的号源状态是真实的。
+    # 这样即使后台兜底任务没跑到，用户也永远看不到"假占用"。
+    expire_unpaid_appointments(schedule_id=schedule_id)
     sql = "SELECT * FROM t_slot WHERE schedule_id=?"
     args: list = [schedule_id]
     if only_available:

@@ -1,40 +1,97 @@
-"""就诊人管理端点。"""
+"""就诊人管理端点（按账号绑定关系隔离）。
+
+数据模型变更后：
+- t_patient 只存自然人，不再有 account_no / relation
+- 归属关系走 t_account_patient（account_no, patient_id, relation）
+- 就诊卡一人一张，由 card_service 统一发卡
+"""
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel
 
-from database import connect, rows_to_dicts, row_to_dict
-from models import PatientIn, PatientUpdate
-from services import BizError, add_patient, update_patient
+from account_service import BindError, bind, get_or_create_patient, own_patient_ids
+from card_service import ensure_card_for_patient
+from database import connect, now_iso, rows_to_dicts, transaction
+from routers.auth import current_user
 
 router = APIRouter(prefix="", tags=["患者服务"])
 
 
+class PatientCreateIn(BaseModel):
+    patient_name: str
+    id_card_no: str
+    phone: str
+    gender: str = "1"
+    birth_date: str = ""
+    relation: str = "2"
+
+
+class PatientUpdateIn(BaseModel):
+    patient_name: str | None = None
+    phone: str | None = None
+    gender: str | None = None
+    birth_date: str | None = None
+    relation: str | None = None
+
+
+def _own_view(conn, account_no: str) -> list[dict]:
+    """返回该账号绑定的就诊人，附带 relation / is_default / 就诊卡。"""
+    rows = conn.execute(
+        """SELECT p.*, ap.relation, ap.is_default
+           FROM t_account_patient ap
+           JOIN t_patient p ON p.patient_id = ap.patient_id
+           WHERE ap.account_no=?
+           ORDER BY ap.is_default DESC, ap.relation ASC, ap.bind_time ASC""",
+        (account_no,),
+    ).fetchall()
+    out = []
+    for r in rows:
+        d = dict(r)
+        card = conn.execute(
+            "SELECT * FROM t_patient_card WHERE patient_id=?", (d["patient_id"],)
+        ).fetchone()
+        d["card"] = dict(card) if card else None
+        out.append(d)
+    return out
+
+
+def _assert_bound(conn, patient_id: str, account_no: str) -> dict:
+    row = conn.execute(
+        """SELECT p.*, ap.relation, ap.is_default
+           FROM t_account_patient ap
+           JOIN t_patient p ON p.patient_id = ap.patient_id
+           WHERE ap.account_no=? AND ap.patient_id=?""",
+        (account_no, patient_id),
+    ).fetchone()
+    if not row:
+        # 区分「不存在」与「无权访问」
+        exists = conn.execute(
+            "SELECT 1 FROM t_patient WHERE patient_id=?", (patient_id,)
+        ).fetchone()
+        if not exists:
+            raise HTTPException(404, "就诊人不存在")
+        raise HTTPException(403, {"code": "FORBIDDEN", "message": "无权访问该就诊人"})
+    return dict(row)
+
+
 @router.get("/patients")
-def list_patients(account_no: str | None = Query(None)):
-    sql = "SELECT * FROM t_patient WHERE 1=1"
-    args: list = []
-    if account_no:
-        sql += " AND account_no=?"
-        args.append(account_no)
-    sql += " ORDER BY create_time"
+def list_patients(user: dict = Depends(current_user)):
     conn = connect()
     try:
-        return rows_to_dicts(conn.execute(sql, args).fetchall())
+        return _own_view(conn, user["account_no"])
     finally:
         conn.close()
 
 
 @router.get("/patients/{patient_id}")
-def get_patient(patient_id: str):
+def get_patient(patient_id: str, user: dict = Depends(current_user)):
     conn = connect()
     try:
-        row = row_to_dict(conn.execute("SELECT * FROM t_patient WHERE patient_id=?", (patient_id,)).fetchone())
-        if not row:
-            raise HTTPException(404, "就诊人不存在")
-        cards = rows_to_dicts(
-            conn.execute("SELECT * FROM t_patient_card WHERE patient_id=?", (patient_id,)).fetchall()
-        )
+        row = _assert_bound(conn, patient_id, user["account_no"])
+        cards = rows_to_dicts(conn.execute(
+            "SELECT * FROM t_patient_card WHERE patient_id=?", (patient_id,)
+        ).fetchall())
         row["cards"] = cards
         return row
     finally:
@@ -42,40 +99,111 @@ def get_patient(patient_id: str):
 
 
 @router.post("/patients", status_code=201)
-def create_patient(body: PatientIn):
+def create_patient(body: PatientCreateIn, user: dict = Depends(current_user)):
+    """新增就诊人：按身份证复用自然人；无卡则发卡；绑定到当前账号。"""
+    account = user["account_no"]
+    id_no = body.id_card_no.strip().upper()
+    if not body.patient_name.strip():
+        raise HTTPException(400, {"code": "BAD_NAME", "message": "请输入姓名"})
+    if body.relation not in ("1", "2", "3"):
+        body.relation = "2"
+
+    conn = connect()
     try:
-        pid = add_patient(body.model_dump())
-        return {"patient_id": pid}
-    except BizError as e:
+        with transaction(conn):
+            owned = own_patient_ids(conn, account)
+            exist_patient = conn.execute(
+                "SELECT * FROM t_patient WHERE id_card_no=?", (id_no,)
+            ).fetchone()
+            if exist_patient and exist_patient["patient_id"] in owned:
+                raise HTTPException(409, {
+                    "code": "ALREADY_BOUND", "message": "该就诊人已在您的账号下",
+                })
+
+            patient, _created = get_or_create_patient(
+                conn, id_card_no=id_no, patient_name=body.patient_name.strip(),
+                phone=body.phone.strip(), gender=body.gender,
+                birth_date=body.birth_date,
+            )
+            bind(conn, account_no=account, patient_id=patient["patient_id"],
+                 relation=body.relation,
+                 is_default=(body.relation == "1"))
+            ensure_card_for_patient(conn, patient["patient_id"])
+            return {
+                "patient_id": patient["patient_id"],
+                "card": dict(conn.execute(
+                    "SELECT * FROM t_patient_card WHERE patient_id=?",
+                    (patient["patient_id"],),
+                ).fetchone()),
+            }
+    except BindError as e:
         raise HTTPException(409, {"code": e.code, "message": e.message})
-    except Exception as e:
-        # 身份证号唯一约束冲突
-        if "UNIQUE" in str(e):
-            raise HTTPException(409, {"code": "DUPLICATE_ID", "message": "该身份证号已绑定"})
-        raise
+    finally:
+        conn.close()
 
 
 @router.put("/patients/{patient_id}")
-def edit_patient(patient_id: str, body: PatientUpdate):
+def edit_patient(patient_id: str, body: PatientUpdateIn, user: dict = Depends(current_user)):
+    conn = connect()
     try:
-        return update_patient(patient_id, body.model_dump(exclude_none=True))
-    except BizError as e:
+        _assert_bound(conn, patient_id, user["account_no"])
+        data = body.model_dump(exclude_none=True)
+        if not data:
+            raise HTTPException(400, {"code": "PARAM", "message": "没有可更新的字段"})
+        relation = data.pop("relation", None)
+        with transaction(conn):
+            if data:
+                sets = ",".join(f"{k}=?" for k in data)
+                conn.execute(f"UPDATE t_patient SET {sets} WHERE patient_id=?",
+                             list(data.values()) + [patient_id])
+            if relation:
+                if relation not in ("1", "2", "3"):
+                    raise HTTPException(400, {"code": "PARAM", "message": "relation 取值非法"})
+                bind(conn, account_no=user["account_no"], patient_id=patient_id,
+                     relation=relation, is_default=(relation == "1"))
+        conn2 = connect()
+        try:
+            return _assert_bound(conn2, patient_id, user["account_no"])
+        finally:
+            conn2.close()
+    except BindError as e:
         raise HTTPException(409, {"code": e.code, "message": e.message})
-    except Exception as e:
-        if "UNIQUE" in str(e):
-            raise HTTPException(409, {"code": "DUPLICATE_ID", "message": "该身份证号已绑定"})
-        raise
+    finally:
+        conn.close()
+
+
+@router.post("/patients/{patient_id}/default")
+def set_default_patient(patient_id: str, user: dict = Depends(current_user)):
+    conn = connect()
+    try:
+        _assert_bound(conn, patient_id, user["account_no"])
+        with transaction(conn):
+            conn.execute(
+                "UPDATE t_account_patient SET is_default=CASE WHEN patient_id=? THEN '1' ELSE '0' END "
+                "WHERE account_no=?",
+                (patient_id, user["account_no"]),
+            )
+        return {"ok": True}
+    finally:
+        conn.close()
 
 
 @router.get("/patient-cards")
-def list_cards(patient_id: str | None = Query(None)):
-    sql = "SELECT * FROM t_patient_card WHERE 1=1"
-    args: list = []
-    if patient_id:
-        sql += " AND patient_id=?"
-        args.append(patient_id)
+def list_cards(patient_id: str | None = Query(None), user: dict = Depends(current_user)):
     conn = connect()
     try:
-        return rows_to_dicts(conn.execute(sql, args).fetchall())
+        if patient_id:
+            _assert_bound(conn, patient_id, user["account_no"])
+            return rows_to_dicts(conn.execute(
+                "SELECT * FROM t_patient_card WHERE patient_id=?", (patient_id,)
+            ).fetchall())
+        own = own_patient_ids(conn, user["account_no"])
+        if not own:
+            return []
+        return rows_to_dicts(conn.execute(
+            "SELECT * FROM t_patient_card WHERE patient_id IN ({})".format(
+                ",".join("?" * len(own))),
+            list(own),
+        ).fetchall())
     finally:
         conn.close()

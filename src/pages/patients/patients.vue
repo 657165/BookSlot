@@ -14,11 +14,13 @@
           <view class="head">
             <text class="name">{{ p.patient_name }}</text>
             <text class="relation">{{ relationLabel(p.relation) }}</text>
+            <text class="default-tag" v-if="p.is_default === '1'">默认</text>
             <text class="verified">已实名</text>
             <text class="frozen" v-if="p.patient_status !== '1'">已冻结</text>
           </view>
           <view class="meta">身份证 {{ maskId(p.id_card_no) }}</view>
           <view class="meta">手机号 {{ maskPhone(p.phone) }}</view>
+          <view class="meta card-no" v-if="p.card">就诊卡 {{ p.card.card_no }}</view>
         </view>
         <view class="edit-icon">›</view>
       </view>
@@ -39,10 +41,14 @@
 
 <script>
 import { db } from '../../utils/db'
+import store from '../../store'
 
 export default {
   computed: {
-    patients() { return db().t_patient.slice() }
+    // 后端 /bootstrap 已按账号绑定关系返回 t_patient（含 relation / is_default / card）
+    patients() {
+      return db().t_patient.slice()
+    }
   },
   methods: {
     relationLabel(r) { return { '1': '本人', '2': '家属', '3': '朋友' }[r] || '其他' },
@@ -68,6 +74,8 @@ export default {
 .head { display: flex; align-items: center; flex-wrap: wrap; gap: 10rpx; }
 .name { font-size: 28rpx; font-weight: 700; color: #1f2937; }
 .relation { font-size: 19rpx; color: #6b7280; background: #eef2f6; padding: 4rpx 10rpx; border-radius: 6rpx; }
+.default-tag { font-size: 19rpx; color: #1a6fb5; background: #eaf4fd; padding: 4rpx 10rpx; border-radius: 6rpx; }
+.card-no { color: #1a6fb5; font-family: monospace; }
 .verified { font-size: 19rpx; color: #17a673; background: #e8f7f0; padding: 4rpx 10rpx; border-radius: 6rpx; }
 .frozen { font-size: 19rpx; color: #e15454; background: #fdeaea; padding: 4rpx 10rpx; border-radius: 6rpx; }
 .meta { font-size: 22rpx; color: #9ca3af; margin-top: 8rpx; }

@@ -7,7 +7,36 @@ from __future__ import annotations
 
 from datetime import date, datetime, timedelta
 
+from auth import hash_password
+from card_service import ensure_card_for_patient
 from database import connect, now_iso, transaction
+
+# 演示账号密码：患者 18800006362 / 123456；管理员 admin / admin123
+DEMO_PATIENT_PASSWORD = "123456"
+DEMO_ADMIN_USERNAME = "admin"
+DEMO_ADMIN_PASSWORD = "admin123"
+
+# 演示患者（真人可在前端登录的两个）：(patient_id, 姓名, 身份证, 手机, 性别, 生日)
+DEMO_PATIENTS = [
+    ("P20260001", "李媛", "33010219900615324X", "18800006362", "2", "1990-06-15"),
+    ("P20260002", "李小宝", "330102201805123311", "18800006362", "1", "2018-05-12"),
+]
+
+# 历史占用号源的"其他患者"：让已占用号源有真实占用者，而不是悬空状态。
+# 这些账号不可登录（无 t_account 记录），仅用于让号源/预约/支付三表自洽。
+SEED_OCCUPANTS = [
+    ("P2026V0001", "C2026V0001"),
+    ("P2026V0002", "C2026V0002"),
+    ("P2026V0003", "C2026V0003"),
+    ("P2026V0004", "C2026V0004"),
+]
+
+VIRTUAL_PATIENTS = [
+    ("P2026V0001", "赵敏", "330102198503124417", "13800001001", "2", "1985-03-12"),
+    ("P2026V0002", "钱伟", "330102197811203355", "13800001002", "1", "1978-11-20"),
+    ("P2026V0003", "孙芳", "330102199207158842", "13800001003", "2", "1992-07-15"),
+    ("P2026V0004", "李强", "330102196905042219", "13800001004", "1", "1969-05-04"),
+]
 
 # [院区, 科室名, 简介, 类型, 医生姓名, 职称, 擅长, 挂号费]
 DEPT_SEED = [
@@ -75,7 +104,8 @@ def seed_database(*, reset: bool = False) -> dict:
                 for table in [
                     "t_operation_log", "t_notification", "t_payment", "t_cancel_record",
                     "t_appointment", "t_slot", "t_schedule", "t_patient_card",
-                    "t_patient", "t_doctor", "t_department", "t_campus",
+                    "t_account_patient", "t_account", "t_patient",
+                    "t_admin", "t_doctor", "t_department", "t_campus",
                 ]:
                     conn.execute(f"DELETE FROM {table}")
 
@@ -122,8 +152,10 @@ def seed_database(*, reset: bool = False) -> dict:
             )
 
             # 排班 + 号源（复刻前端确定性生成规则）
+            # 预占号源必须同步生成预约单与支付流水，否则 slot_status='1' 却没有占用者，
+            # 与 t_appointment / booked_count 对不上（历史上这个不一致曾被当成 bug）。
             today = date.today()
-            schedules, slots = [], []
+            schedules, slots, seeded_appts, seeded_pays = [], [], [], []
             for di, s in enumerate(DEPT_SEED):
                 campus_id = s[0]
                 doctor_id = "YS" + _pad(di + 1, 4)
@@ -151,12 +183,34 @@ def seed_database(*, reset: bool = False) -> dict:
                             )
                         )
                         for slot_no in range(1, 7):
+                            occupied = slot_no <= booked
+                            slot_id = f"{schedule_id}{_pad(slot_no, 2)}"
+                            # 预占号源分配一位演示患者并生成预约单
+                            appt_id = None
+                            if occupied:
+                                patient_id, card_id = SEED_OCCUPANTS[
+                                    (di + day + pi + slot_no) % len(SEED_OCCUPANTS)
+                                ]
+                                appt_id = f"YY{schedule_id[2:]}{_pad(slot_no, 2)}"
+                                # pay_status='1'（已支付）：历史占用号源都是已缴费的预约
+                                seeded_appts.append((
+                                    appt_id, patient_id, card_id, campus_id, dept_id,
+                                    doctor_id, schedule_id, slot_id, slot_no,
+                                    date_key, period_code, visit_type, "0", ts,
+                                    "1", fee, "1", times[(slot_no - 1) % len(times)], ts, ts,
+                                ))
+                                # 支付渠道：1=微信 2=支付宝，按序号交替分布
+                                pay_ch = "1" if (di + slot_no) % 2 == 0 else "2"
+                                seeded_pays.append((
+                                    f"PAY{appt_id[2:]}", appt_id, patient_id,
+                                    "1", pay_ch, fee, 0, f"TRADE{appt_id[2:]}", "1", ts, ts,
+                                ))
                             slots.append(
                                 (
-                                    f"{schedule_id}{_pad(slot_no, 2)}", schedule_id, slot_no,
+                                    slot_id, schedule_id, slot_no,
                                     times[(slot_no - 1) % len(times)],
-                                    "1" if slot_no <= booked else "0",
-                                    None, None, ts, ts,
+                                    "1" if occupied else "0",
+                                    appt_id, ts if occupied else None, ts, ts,
                                 )
                             )
             conn.executemany(
@@ -167,34 +221,94 @@ def seed_database(*, reset: bool = False) -> dict:
                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 schedules,
             )
+
+            # 患者（真人 + 历史占用号源的虚拟患者）
+            patient_pwd = hash_password(DEMO_PATIENT_PASSWORD)
+            patients = [p + ("1",) for p in DEMO_PATIENTS]      # 可登录的演示患者
+            patients += [p + ("1",) for p in VIRTUAL_PATIENTS]   # 仅占号用，无账号
+            conn.executemany(
+                """INSERT OR IGNORE INTO t_patient
+                   (patient_id, patient_name, id_card_no, phone, gender,
+                    birth_date, patient_status, create_time)
+                   VALUES (?,?,?,?,?,?,?,?)""",
+                [p + (ts,) for p in patients],
+            )
+
+            # 账号：18800006362 属于李媛；身份证唯一
+            conn.execute(
+                """INSERT OR IGNORE INTO t_account
+                   (account_no, id_card_no, pwd_hash, account_status, create_time)
+                   VALUES (?,?,?,?,?)""",
+                ("18800006362", "33010219900615324X", patient_pwd, "1", ts),
+            )
+            # 绑定：李媛=本人(默认)，李小宝=家属
+            conn.executemany(
+                """INSERT OR IGNORE INTO t_account_patient
+                   (account_no, patient_id, relation, is_default, bind_time)
+                   VALUES (?,?,?,?,?)""",
+                [
+                    ("18800006362", "P20260001", "1", "1", ts),
+                    ("18800006362", "P20260002", "2", "0", ts),
+                ],
+            )
+
+            # 演示管理员账号
+            conn.execute(
+                """INSERT OR IGNORE INTO t_admin
+                   (admin_id, username, pwd_hash, real_name, role, status, create_time)
+                   VALUES (?,?,?,?,?,?,?)""",
+                ("A00000001", DEMO_ADMIN_USERNAME, hash_password(DEMO_ADMIN_PASSWORD),
+                 "系统管理员", "admin", "1", ts),
+            )
+            # 就诊卡：一人一张，按新卡号规则生成
+            for pid, campus in (("P20260001", "QY01"), ("P20260002", "QY01")):
+                ensure_card_for_patient(conn, pid, campus_id=campus)
+
+            # 虚拟患者的就诊卡（固定卡号，供预占号源的预约单引用）
+            for pid, card_id in SEED_OCCUPANTS:
+                conn.execute(
+                    """INSERT OR IGNORE INTO t_patient_card
+                       (card_id, card_no, patient_id, card_type, campus_id, balance,
+                        card_status, bind_time, create_time)
+                       VALUES (?,?,?,?,?,?,?,?,?)""",
+                    (card_id, card_id, pid, "1", "QY01", 0, "1", ts, ts),
+                )
+
+            # 循环外键处理：t_slot.appointment_id → t_appointment，t_appointment.slot_id → t_slot
+            # 因此分两步：先插号源（appointment_id 置空）→ 插预约 → 回填号源 appointment_id。
+
+            # 号源（appointment_id 暂空）
             conn.executemany(
                 """INSERT OR IGNORE INTO t_slot
                    (slot_id, schedule_id, slot_no, slot_time, slot_status, appointment_id,
                     lock_time, create_time, update_time)
                    VALUES (?,?,?,?,?,?,?,?,?)""",
-                slots,
+                [(s[0], s[1], s[2], s[3], s[4], None, s[6], s[7], s[8]) for s in slots],
             )
 
-            # 演示患者与就诊卡
-            patients = [
-                ("P20260001", "18800006362", "李媛", "330102199006153241", "18800006362", "2", "1990-06-15", "1", "", "1", ts),
-                ("P20260002", "18800006362", "李小宝", "330102201805123315", "18800006362", "1", "2018-05-12", "2", "", "1", ts),
-            ]
+            # 历史占用号源对应的预约单
             conn.executemany(
-                """INSERT OR IGNORE INTO t_patient
-                   (patient_id, account_no, patient_name, id_card_no, phone, gender,
-                    birth_date, relation, pwd_hash, patient_status, create_time)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
-                patients,
+                """INSERT OR IGNORE INTO t_appointment
+                   (appointment_id, patient_id, card_id, campus_id, dept_id, doctor_id,
+                    schedule_id, slot_id, slot_no, visit_date, visit_period, visit_type,
+                    appoint_status, appoint_time, channel, reg_fee, pay_status,
+                    slot_time, create_time, update_time)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                seeded_appts,
             )
+
+            # 回填号源的 appointment_id，完成双向关联
             conn.executemany(
-                """INSERT OR IGNORE INTO t_patient_card
-                   (card_id, card_no, patient_id, card_type, campus_id, balance, card_status, bind_time, create_time)
-                   VALUES (?,?,?,?,?,?,?,?,?)""",
-                [
-                    ("C2026110001", "KA2026110001", "P20260001", "1", "QY01", 0, "1", ts, ts),
-                    ("C2026110002", "KA2026110002", "P20260002", "1", "QY01", 0, "1", ts, ts),
-                ],
+                "UPDATE t_slot SET appointment_id=? WHERE slot_id=?",
+                [(s[5], s[0]) for s in slots if s[5]],
+            )
+
+            conn.executemany(
+                """INSERT OR IGNORE INTO t_payment
+                   (pay_id, appointment_id, patient_id, pay_type, pay_channel,
+                    pay_amount, refund_amount, trade_no, pay_status, pay_time, create_time)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+                seeded_pays,
             )
     finally:
         conn.close()
@@ -206,5 +320,49 @@ def seed_database(*, reset: bool = False) -> dict:
         "schedules": len(schedules),
         "slots": len(slots),
         "patients": len(patients),
+        "seeded_appointments": len(seeded_appts),
+        "seeded_payments": len(seeded_pays),
         "generated_at": ts,
     }
+
+
+def ensure_admin_account() -> None:
+    """兼容已有库：确保演示管理员账号与演示账号/绑定存在（幂等）。
+
+    供 app.py / admin_app.py 的 lifespan 在非空库时调用。
+    """
+    conn = connect()
+    try:
+        with transaction(conn):
+            ts = now_iso()
+            conn.execute(
+                """INSERT OR IGNORE INTO t_admin
+                   (admin_id, username, pwd_hash, real_name, role, status, create_time)
+                   VALUES (?,?,?,?,?,?,?)""",
+                ("A00000001", DEMO_ADMIN_USERNAME, hash_password(DEMO_ADMIN_PASSWORD),
+                 "系统管理员", "admin", "1", ts),
+            )
+            conn.execute(
+                """INSERT OR IGNORE INTO t_account
+                   (account_no, id_card_no, pwd_hash, account_status, create_time)
+                   VALUES (?,?,?,?,?)""",
+                ("18800006362", "33010219900615324X",
+                 hash_password(DEMO_PATIENT_PASSWORD), "1", ts),
+            )
+            conn.execute(
+                """INSERT OR IGNORE INTO t_account_patient
+                   (account_no, patient_id, relation, is_default, bind_time)
+                   VALUES (?,?,?,?,?)""",
+                ("18800006362", "P20260001", "1", "1", ts),
+            )
+            conn.execute(
+                """INSERT OR IGNORE INTO t_account_patient
+                   (account_no, patient_id, relation, is_default, bind_time)
+                   VALUES (?,?,?,?,?)""",
+                ("18800006362", "P20260002", "2", "0", ts),
+            )
+            for pid, campus in (("P20260001", "QY01"), ("P20260002", "QY01")):
+                if conn.execute("SELECT 1 FROM t_patient WHERE patient_id=?", (pid,)).fetchone():
+                    ensure_card_for_patient(conn, pid, campus_id=campus)
+    finally:
+        conn.close()

@@ -1,10 +1,10 @@
 <template>
   <view class="page">
     <view class="hero">
-      <view class="avatar">李</view>
+      <view class="avatar">{{ avatarChar }}</view>
       <view class="user-info">
-        <view class="nickname">李媛 <text class="verified">已实名</text></view>
-        <view class="account">账号 {{ accountNo }}</view>
+        <view class="nickname">{{ patientName }} <text class="verified">已实名</text></view>
+        <view class="account">账号 {{ displayAccount }}</view>
       </view>
     </view>
 
@@ -39,8 +39,17 @@
       <view class="menu-item" @tap="go('/pages/notice/notice')">
         <text class="menu-icon gray">?</text><text class="menu-text">预约挂号须知</text><text class="arrow">›</text>
       </view>
+      <view class="menu-item" @tap="changePwd">
+        <text class="menu-icon gray">⚿</text><text class="menu-text">修改密码</text><text class="arrow">›</text>
+      </view>
+      <view class="menu-item" @tap="go('/pages/reset-password/reset-password')">
+        <text class="menu-icon gray">⚿</text><text class="menu-text">忘记密码</text><text class="arrow">›</text>
+      </view>
       <view class="menu-item" @tap="resetData">
         <text class="menu-icon gray">↺</text><text class="menu-text">重置演示数据</text><text class="arrow">›</text>
+      </view>
+      <view class="menu-item" @tap="doLogout">
+        <text class="menu-icon gray">⇥</text><text class="menu-text">退出登录</text><text class="arrow">›</text>
       </view>
     </view>
 
@@ -59,6 +68,9 @@ import store from '../../store'
 export default {
   computed: {
     accountNo() { return store.state.accountNo },
+    displayAccount() { return store.state.displayAccount || store.state.accountNo },
+    patientName() { return store.state.patientName || '就诊人' },
+    avatarChar() { return (store.state.patientName || '就').charAt(0) },
     pendingCount() { return db().t_appointment.filter(a => a.appoint_status === '0').length },
     totalCount() { return db().t_appointment.length },
     unreadCount() { return db().t_notification.filter(m => m.read_flag === '0').length }
@@ -66,6 +78,40 @@ export default {
   methods: {
     go(url) { uni.navigateTo({ url }) },
     goHome() { uni.reLaunch({ url: '/pages/index/index' }) },
+    doLogout() {
+      uni.showModal({
+        title: '退出登录',
+        content: '确认退出当前账号？',
+        success: async (res) => { if (res.confirm) await store.logout() }
+      })
+    },
+    changePwd() {
+      uni.showModal({
+        title: '修改密码',
+        editable: true,
+        placeholderText: '请输入原密码',
+        confirmText: '下一步',
+        success: (r1) => {
+          if (!r1.confirm || !r1.content) return
+          const oldPwd = r1.content.trim()
+          uni.showModal({
+            title: '设置新密码',
+            editable: true,
+            placeholderText: '新密码至少6位',
+            confirmText: '确认修改',
+            success: async (r2) => {
+              if (!r2.confirm || !r2.content) return
+              const result = await store.changePassword(oldPwd, r2.content.trim())
+              if (result.ok) {
+                uni.showToast({ title: '密码已修改', icon: 'success' })
+              } else {
+                uni.showToast({ title: result.message || '修改失败', icon: 'none' })
+              }
+            }
+          })
+        }
+      })
+    },
     resetData() {
       uni.showModal({
         title: '重置演示数据',

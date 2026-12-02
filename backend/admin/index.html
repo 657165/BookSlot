@@ -81,12 +81,31 @@
   #toast .inner { background: #1f2733; color: #fff; padding: 10px 20px;
     border-radius: 8px; box-shadow: var(--shadow); }
   #toast.err .inner { background: var(--danger); }
+
+  #login-mask { position: fixed; inset: 0; background: linear-gradient(135deg,#1557b0,#1a73e8);
+    display: none; align-items: center; justify-content: center; z-index: 200; }
+  #login-mask.on { display: flex; }
+  .login-box { background: #fff; border-radius: 14px; width: 380px; max-width: 92vw;
+    padding: 34px 30px; box-shadow: 0 24px 70px rgba(0,0,0,.3); }
+  .login-box h2 { margin: 0 0 6px; font-size: 22px; text-align: center; }
+  .login-box .sub { text-align: center; color: var(--muted); font-size: 12px; margin-bottom: 24px; }
+  .login-box .field { margin-bottom: 14px; }
+  .login-box .btn { width: 100%; margin-top: 8px; height: 40px; }
+  .login-msg { color: var(--danger); font-size: 12px; min-height: 18px; text-align: center; }
+  .login-hint { margin-top: 18px; padding: 10px; background: #f8fafc; border-radius: 6px;
+    text-align: center; font-size: 12px; color: var(--muted); }
 </style>
 </head>
 <body>
-<header>
-  <h1>浙大一院预约挂号 · 排班维护后台</h1>
-  <p>独立管理端 :4000 · 与患者端共用同一 SQLite · 数据变更即时反映到患者端</p>
+<header style="display:flex;justify-content:space-between;align-items:center">
+  <div>
+    <h1>浙大一院预约挂号 · 排班维护后台</h1>
+    <p>独立管理端 :4000 · 与患者端共用同一 SQLite · 数据变更即时反映到患者端</p>
+  </div>
+  <div style="display:flex;align-items:center;gap:14px">
+    <span id="admin-name" style="font-size:13px;opacity:.9"></span>
+    <button class="btn ghost" style="background:rgba(255,255,255,.18);color:#fff" onclick="doAdminLogout()">退出</button>
+  </div>
 </header>
 
 <div class="wrap">
@@ -187,21 +206,85 @@
 
 <div id="toast"><div class="inner" id="toast-msg"></div></div>
 
+<!-- 管理员登录遮罩 -->
+<div id="login-mask">
+  <div class="login-box">
+    <h2>管理后台登录</h2>
+    <div class="sub">浙大一院预约挂号 · 排班维护</div>
+    <div class="field"><label>用户名</label><input id="login-user" placeholder="admin" autocomplete="username"></div>
+    <div class="field"><label>密码</label><input id="login-pwd" type="password" placeholder="admin123" autocomplete="current-password"></div>
+    <div id="login-msg" class="login-msg"></div>
+    <button class="btn" onclick="doAdminLogin()">登 录</button>
+    <div class="login-hint">演示账号：<b>admin</b> / <b>admin123</b></div>
+  </div>
+</div>
+
 <script>
 const $ = id => document.getElementById(id);
 let CAT = { campuses: [], departments: [], doctors: [] };
 let CURRENT = [];
 
+const TOKEN_KEY = 'zju1-admin-token';
+function getToken() { return localStorage.getItem(TOKEN_KEY) || ''; }
+function setToken(t) { t ? localStorage.setItem(TOKEN_KEY, t) : localStorage.removeItem(TOKEN_KEY); }
+
 async function api(path, opts = {}) {
+  const headers = { 'Content-Type': 'application/json' };
+  if (getToken() && !opts.noAuth) headers.Authorization = 'Bearer ' + getToken();
   const r = await fetch(path, {
     method: opts.method || 'GET',
-    headers: { 'Content-Type': 'application/json' },
+    headers,
     body: opts.body ? JSON.stringify(opts.body) : undefined
   });
   let data;
   try { data = await r.json(); } catch (e) { data = null; }
+  if (r.status === 401) { setToken(''); showLogin('登录已过期，请重新登录'); throw new Error('UNAUTHORIZED'); }
   if (!r.ok) throw new Error((data && (data.message || (data.detail && data.detail.message))) || ('HTTP ' + r.status));
   return data;
+}
+
+// ---------------------------------------------------------------- 登录
+function showLogin(msg) {
+  $('login-msg').textContent = msg || '';
+  $('login-mask').classList.add('on');
+  $('login-user').focus();
+}
+function hideLogin() { $('login-mask').classList.remove('on'); }
+
+async function doAdminLogin() {
+  const username = $('login-user').value.trim();
+  const password = $('login-pwd').value;
+  if (!username || !password) { toast('请输入用户名和密码', true); return; }
+  try {
+    const res = await api('/admin/auth/login', {
+      method: 'POST', body: { username, password }, noAuth: true
+    });
+    setToken(res.token);
+    $('admin-name').textContent = res.real_name || res.username;
+    hideLogin();
+    toast('欢迎回来，' + (res.real_name || res.username));
+    loadAll();
+  } catch (e) {
+    if (e.message !== 'UNAUTHORIZED') toast(e.message || '登录失败', true);
+  }
+}
+
+function doAdminLogout() {
+  setToken('');
+  $('login-pwd').value = '';
+  showLogin('已退出登录');
+}
+
+async function restoreSession() {
+  if (!getToken()) { showLogin('请先登录管理后台'); return; }
+  try {
+    const me = await api('/admin/auth/me');
+    $('admin-name').textContent = me.real_name || me.username;
+    hideLogin();
+    loadAll();
+  } catch (e) {
+    if (e.message !== 'UNAUTHORIZED') showLogin('会话校验失败，请重新登录');
+  }
 }
 
 function toast(msg, err = false) {
@@ -367,7 +450,15 @@ document.querySelectorAll('.mask').forEach(m => m.addEventListener('click', e =>
   if (e.target === m) m.classList.remove('on');
 }));
 
-loadCatalog().then(loadAll).catch(e => toast('加载失败：' + e.message, true));
+// 登录框回车提交
+['login-user','login-pwd'].forEach(id => $(id).addEventListener('keydown', e => {
+  if (e.key === 'Enter') doAdminLogin();
+}));
+
+// 启动：先校验会话，成功后才加载目录与业务数据。
+restoreSession().then(ok => {
+  if (getToken()) loadCatalog().catch(e => toast('目录加载失败：' + e.message, true));
+});
 </script>
 </body>
 </html>

@@ -75,7 +75,9 @@ export default {
     doctor() { return db().t_doctor.find(x => x.doctor_id === this.flow.doctorId) || {} },
     schedule() { return db().t_schedule.find(x => x.schedule_id === this.flow.scheduleId) || {} },
     slot() { return db().t_slot.find(x => x.slot_id === this.flow.slotId) || {} },
-    patients() { return db().t_patient.filter(p => p.patient_status === '1') },
+    patients() {
+      return db().t_patient.filter(p => p.patient_status === '1')
+    },
     visitDate() { return this.schedule.visit_date || '' },
     periodName() { return this.schedule.visit_period === 'A' ? '上午' : this.schedule.visit_period === 'P' ? '下午' : '夜间' }
   },
@@ -98,7 +100,8 @@ export default {
           return
         }
         const id = result.appointment.appointment_id
-        uni.redirectTo({ url: '/pages/success/success?id=' + id })
+        // 预约只锁号，需跳转支付页完成缴费；未支付 15 分钟后自动释放号源
+        uni.redirectTo({ url: '/pages/payment/payment?id=' + id })
       } finally {
         this.submitting = false
       }
