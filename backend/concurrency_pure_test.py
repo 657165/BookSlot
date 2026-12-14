@@ -4,13 +4,14 @@
       乐观锁是否保证绝不超卖（同一号源只能有 1 条有效预约）。
 """
 import json
+import os
 import sys
 import threading
 import urllib.error
 import urllib.request
 from datetime import date, timedelta
 
-BACKEND = r"C:\Users\657165\Desktop\软件工程\zju1-appointment\backend"
+BACKEND = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, BACKEND)
 
 BASE = "http://localhost:5000/api"

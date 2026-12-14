@@ -1,4 +1,4 @@
-"""验证超时未支付自动释放：惰性校验 + 定期兜底。
+﻿"""验证超时未支付自动释放：惰性校验 + 定期兜底。
 
 通过直接改写 appoint_time 模拟"已超时"，避免真等 15 分钟。
 """
@@ -15,7 +15,7 @@ for s in ("", "-wal", "-shm"):
         p.unlink()
 os.environ["ZJU1_DB_PATH"] = str(tmp)
 
-sys.path.insert(0, r"C:\Users\657165\Desktop\软件工程\zju1-appointment\backend")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from database import connect, init_db, now_iso  # noqa: E402
 from seed import seed_database  # noqa: E402

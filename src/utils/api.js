@@ -6,7 +6,39 @@
  */
 import { onUnauthorized } from './auth-store'
 
+// API 基地址：按平台条件编译
+// - H5：走相对路径 /api，由 Vite dev server 代理到后端（同源，无 CORS）
+// - App（Android/iOS）：没有 Vite 代理，必须用绝对地址。
+//   为了避免把某台机器的局域网 IP 写死进代码，App 端地址在运行时从本地存储读取，
+//   首次由登录页引导用户填写（见 pages/login 的「服务器地址」设置）。
+//   若未设置，则退回到同机调试地址，方便开发。
+const SERVER_KEY = 'bookslot-server'
+
+export function getServerBase() {
+  try {
+    const saved = uni.getStorageSync(SERVER_KEY)
+    if (saved) return String(saved).replace(/\/+$/, '')
+  } catch (e) {}
+  // #ifdef APP-PLUS
+  return ''
+  // #endif
+  // #ifndef APP-PLUS
+  return ''
+  // #endif
+}
+
+export function setServerBase(url) {
+  try { uni.setStorageSync(SERVER_KEY, (url || '').replace(/\/+$/, '')) } catch (e) {}
+}
+
+// #ifdef APP-PLUS
+// App：BASE_URL 在请求时动态拼装（见 request()），此处占位
+const BASE_URL = ''
+// #endif
+// #ifndef APP-PLUS
 const BASE_URL = '/api'
+// #endif
+
 const TOKEN_KEY = 'zju1-token'
 
 export function getToken() {
@@ -21,13 +53,21 @@ export function clearToken() {
 
 function request(path, options = {}) {
   const { method = 'GET', data, query, auth = true } = options
-  let url = BASE_URL + path
+  // App 端：BASE_URL 为空，用运行时配置的服务器地址 + /api
+  const base = BASE_URL || (getServerBase() ? getServerBase() + '/api' : '')
+  let url = base + path
   if (query) {
     const qs = Object.keys(query)
       .filter(k => query[k] !== undefined && query[k] !== null && query[k] !== '')
       .map(k => encodeURIComponent(k) + '=' + encodeURIComponent(query[k]))
       .join('&')
     if (qs) url += '?' + qs
+  }
+  // App 端未配置服务器地址时，给出可操作的提示而不是笼统的网络错误
+  if (!base) {
+    const err = new Error('请先在登录页设置服务器地址（如 http://192.168.1.10:5000）')
+    err.code = 'NO_SERVER'
+    return Promise.reject(err)
   }
   const header = { 'Content-Type': 'application/json' }
   if (auth) {
@@ -141,6 +181,7 @@ export function apiResetDemo() {
 
 export default {
   getToken, setToken, clearToken,
+  getServerBase, setServerBase,
   apiRegister, apiLogin, apiMe, apiLogout, apiChangePassword, apiResetPassword,
   fetchBootstrap, apiBookAppointment, apiPayAppointment, apiCancelAppointment, apiAddPatient,
   apiUpdatePatient, apiMarkMessageRead, apiMarkAllRead, apiResetDemo

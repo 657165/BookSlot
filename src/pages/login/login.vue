@@ -1,4 +1,4 @@
-<template>
+﻿<template>
   <view class="login-page">
     <view class="brand">
       <view class="logo">浙</view>
@@ -20,6 +20,19 @@
         {{ submitting ? '登录中…' : '登 录' }}
       </button>
       <view class="hint">演示账号：<text class="code">18800006362</text>　密码：<text class="code">123456</text></view>
+      <!-- App 端需要手动指定后端地址（不硬编码在代码里） -->
+      <!-- #ifdef APP-PLUS -->
+      <view class="server-box">
+        <view class="server-label">服务器地址</view>
+        <input
+          class="server-input"
+          v-model="serverBase"
+          placeholder="如 http://192.168.1.10:5000"
+          placeholder-class="ph"
+          @blur="saveServer" />
+        <view class="server-tip">填运行后端的电脑地址，手机需与电脑同一 WiFi</view>
+      </view>
+      <!-- #endif -->
       <view class="links">
         <text class="link" @tap="goRegister">立即注册</text>
         <text class="sep">·</text>
@@ -33,6 +46,7 @@
 
 <script>
 import store from '../../store'
+import { getServerBase, setServerBase } from '../../utils/api'
 
 export default {
   data() {
@@ -40,10 +54,13 @@ export default {
       accountNo: '18800006362',
       password: '',
       showPwd: false,
-      submitting: false
+      submitting: false,
+      serverBase: ''
     }
   },
   onLoad() {
+    // App 端读取已保存的服务器地址
+    this.serverBase = getServerBase() || ''
     // 已登录用户直接进首页（避免手动回到登录页）
     if (store.state.isLogged) {
       uni.reLaunch({ url: '/pages/index/index' })
@@ -52,10 +69,26 @@ export default {
   methods: {
     goRegister() { uni.navigateTo({ url: '/pages/register/register' }) },
     goReset() { uni.navigateTo({ url: '/pages/reset-password/reset-password' }) },
+    saveServer() {
+      const v = (this.serverBase || '').trim()
+      if (v && !/^https?:\/\//i.test(v)) {
+        uni.showToast({ title: '地址需以 http:// 开头', icon: 'none' })
+        return
+      }
+      setServerBase(v)
+    },
     async doLogin() {
       const account = this.accountNo.trim()
       if (!account) { uni.showToast({ title: '请输入账号', icon: 'none' }); return }
       if (!this.password) { uni.showToast({ title: '请输入密码', icon: 'none' }); return }
+      // App 端：登录前先落盘服务器地址，否则请求会因为没地址直接失败
+      // #ifdef APP-PLUS
+      if (!(this.serverBase || '').trim()) {
+        uni.showToast({ title: '请先填写服务器地址', icon: 'none' })
+        return
+      }
+      this.saveServer()
+      // #endif
       this.submitting = true
       try {
         const res = await store.login(account, this.password)
@@ -87,6 +120,10 @@ export default {
 .primary-btn[disabled] { opacity: 0.6; }
 .hint { font-size: 22rpx; color: #9ca3af; text-align: center; margin-top: 28rpx; }
 .code { color: #1a6fb5; font-weight: 600; }
+.server-box { margin-top: 24rpx; padding-top: 20rpx; border-top: 2rpx dashed #e2e8f0; }
+.server-label { font-size: 23rpx; color: #6b7280; margin-bottom: 10rpx; }
+.server-input { border: 2rpx solid #e2e8f0; border-radius: 10rpx; padding: 16rpx 18rpx; font-size: 24rpx; color: #1f2937; background: #f8fafc; }
+.server-tip { font-size: 20rpx; color: #9ca3af; margin-top: 8rpx; line-height: 1.5; }
 .links { display: flex; justify-content: center; align-items: center; gap: 20rpx; margin-top: 20rpx; font-size: 25rpx; }
 .link { color: #1a6fb5; }
 .sep { color: #d1d5db; }

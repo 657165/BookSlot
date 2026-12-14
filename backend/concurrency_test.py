@@ -97,8 +97,9 @@ print(f"拒绝原因分布: {codes}")
 
 # 校验数据库最终状态
 print("\n=== 数据库最终状态 ===")
+import os
 import sys
-sys.path.insert(0, r"C:\Users\657165\Desktop\软件工程\zju1-appointment\backend")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from database import connect
 
 c = connect()

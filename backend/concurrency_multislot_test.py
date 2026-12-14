@@ -1,11 +1,12 @@
 ﻿"""同一排班不同号源并发：验证乐观锁不会误伤正常抢号。"""
 import json
+import os
 import sys
 import threading
 import urllib.error
 import urllib.request
 
-BACKEND = r"C:\Users\657165\Desktop\软件工程\zju1-appointment\backend"
+BACKEND = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, BACKEND)
 
 BASE = "http://localhost:5000/api"

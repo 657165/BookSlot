@@ -1,383 +1,560 @@
-# 浙大一院预约挂号系统 — 结构化交接文档
+﻿# BookSlot — 浙大一院预约挂号系统 · 结构化交接文档
 
-> 版本: 2.0  
-> 更新: 2026-12-02  
-> 工作区: `C:\Users\657165\Desktop\软件工程\zju1-appointment`  
-> 项目性质: uni-app Vue3 前端原型 + FastAPI/SQLite 真实后端 + 独立后台管理端
+> 版本: 3.0
+> 更新: 2026-12-14
+> 工作区: `C:\Users\657165\Desktop\软件工程\BookSlot`
+> 项目性质: uni-app Vue3 患者端 + FastAPI/SQLite 后端 + 独立后台管理端（课程作业级可运行原型）
+
+---
+
+## 0. 快速上手（3 分钟）
+
+```bat
+cd /d "C:\Users\657165\Desktop\软件工程\BookSlot"
+start-dev.bat
+```
+
+| 端 | 地址 | 演示账号 |
+|---|---|---|
+| 患者端 H5 | http://localhost:5000/ | `18800006362` / `123456` |
+| 患者端 API 文档 | http://127.0.0.1:8000/docs | — |
+| 后台管理端 | http://127.0.0.1:4000/admin | `admin` / `admin123` |
+
+**三个端口均监听 `0.0.0.0`**，局域网内其他设备可用本机 IP 访问：
+
+```powershell
+# 查本机局域网 IP
+Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -notlike '127.*' }
+```
+
+假设本机 IP 为 `192.168.x.x`，则：
+
+| 端 | 局域网地址 |
+|---|---|
+| 患者端 H5 | `http://192.168.x.x:5000/` |
+| 患者端 API 文档 | `http://192.168.x.x:8000/docs` |
+| 后台管理端 | `http://192.168.x.x:4000/admin` |
+
+> 前端请求走相对 `/api`，由 Vite 代理转发，因此用 IP 访问时**无需改任何前端配置**。
+> ⚠️ 暴露到局域网后请先阅读 [13.2 监听 0.0.0.0 的安全影响](#132-监听-0000-的安全影响)。
+
+停止：`stop-dev.bat`
+
+**若数据库排班过期**（种子只生成未来 14 天，跨天或久置后会过期）：
+
+```powershell
+cd backend
+& ".\.venv\Scripts\python.exe" -c "import sys; sys.path.insert(0,'.'); from database import init_db; from seed import seed_database; init_db(force=True); print(seed_database(reset=True))"
+```
 
 ---
 
 ## 1. 项目概述
 
-本系统是一个**可运行的预约挂号原型**，已实现从"本地假数据"到"真实数据库落库"的完整升级：
+本系统是一个**可运行的预约挂号系统**，覆盖「号源查询 → 预约挂号 → 在线支付 → 取消退费」完整闭环，数据真实落库。
 
 | 层 | 技术 | 端口 | 数据源 |
 |---|---|---|---|
-| 患者端 H5 | uni-app + Vue3 + Vite | 5000 | 通过 REST 调患者端 API |
+| 患者端 H5 | uni-app + Vue3 + Vite | 5000 | 经 Vite 代理调患者端 API |
 | 患者端 API | FastAPI + SQLite(WAL) | 8000 | `backend/hospital.db` |
 | 后台管理端 | 独立 FastAPI + 静态单页 | 4000 | 与患者端**共用同一 SQLite** |
 
-**不在范围内**：签到就诊/候诊流程（用户明确不做）、支付网关对接、短信网关。
+**不在范围内**：签到就诊 / 候诊叫号（用户明确不做）、真实支付网关对接（微信/支付宝为模拟）、短信网关。
 
-**已实现认证鉴权**：患者端与后台管理端均有独立登录，JWT（Bearer Token）保护全部业务接口，角色隔离。详见第 2.4 / 8.3 节。
+**已实现**：JWT 双角色认证、患者自助注册、多账号数据隔离、一人一卡、真实支付流程（微信/支付宝）、支付超时自动释放、号源级并发控制、后台排班维护。
 
 ---
 
-## 2. 当前完成状态（截至 2026-12-02）
-
-### 2.1 患者端前后端数据连通 ✅
-
-- 前端 `src/utils/db.js` 已从 localStorage 方案重写为**后端数据源**：启动时调 `/bootstrap` 一次拉取 12 张表，原地 `splice` 更新 reactive 数组，11 个业务页面的 computed 无需改动。
-- `src/utils/api.js` 封装全部 REST 调用，错误码透传（`SLOT_TAKEN`/`DUPLICATE`/`TIMEOUT` 等）。
-- `src/store/index.js` 所有写操作（预约/取消/就诊人/消息）改为 async，走 REST。
-- `App.vue` 的 `onLaunch` 调 `store.bootstrap()`；`main.js` 不再同步初始化假数据。
-- confirm/appointment-detail/patient-edit/messages/mine 五个交互页面已改 async/await。
-- 端到端验证通过：预约 → 重复拦截 → 取消回补 → 号源回退 → 消息/流水/日志落库 → 重置演示数据。
-
-### 2.2 后台管理端（排班维护）✅
-
-- 独立服务 `backend/admin_app.py`，默认端口 4000，`/admin` 托管单页维护 UI。
-- 与患者端共用 `backend/hospital.db`，通过 WAL + `BEGIN IMMEDIATE` 串行化写操作。
-- 功能：
-  - 数据概览（排班/号源/可约/停诊/有效预约计数）
-  - 排班查询（院区/科室/医生/状态/日期范围）
-  - 批量生成排班（选医生、日期区间、上午/下午、号源数、挂号费、诊室）——**按 schedule_id 幂等跳过已存在**
-  - 编辑排班（诊室/挂号费）
-  - 停诊/复诊（停诊把可约号源置停用；复诊恢复并自动重算 remain/status）
-  - 删除排班（有有效预约则返回 409 拒绝）
-  - 号源明细查看、操作日志落 `t_operation_log`（biz_type='05'）
-- 端到端验证通过：批量生成 4 排班/16 号源 → 重复生成 skipped=4（幂等）→ 编辑（挂号费 66.5→88.8）→ 停诊（schedule_status='2'）→ 复诊（恢复 '1'）→ 删除，数据库恢复初始 504 排班/3024 号源。
-
-### 2.3 一键启动脚本 ✅（前台显示 + 后台服务）
-
-- `start-dev.bat`：脚本窗口留在**前台**显示启动进度；三个服务用 `Start-Process -WindowStyle Hidden` 在**后台运行**（无服务窗口），日志重定向到 `logs/`。前台每 2 秒轮询一次端口，哪个端口起来就立即打印 `[UP] Port XXXX is listening`，最多等 90 秒（前端首次编译约 40-60 秒）；全部起来后打印访问地址并 `pause` 停留窗口。**刻意不用 `--reload`**：uvicorn reload 会派生 watchdog 子进程，跨会话/后台模式下清理不干净。
-- `stop-dev.bat`：按 4000/8000/5000 端口 `taskkill /T /F` 杀整棵进程树；额外扫描并清理历史上由 `--reload` 遗留的孤儿 spawn 子进程（父进程已不存在者），最后复查三端口是否全部释放。
-- 日志目录：`zju1-appointment/logs/`（首次启动自动创建）。
-
-### 2.4 认证鉴权（JWT，双角色）✅
-
-- **零依赖实现**：标准库手写 HS256 JWT + PBKDF2-HMAC-SHA256 密码哈希（12 万次迭代），不引入 bcrypt/passlib，规避版本兼容坑。
-- **双角色隔离**：患者（`role=patient`）与管理端（`role=admin`）token 互不通用，跨角色访问返回 401。
-- **患者端**：登录页 `pages/login/login` + 注册页 `pages/register/register` + 找回密码页 `pages/reset-password/reset-password`；token 存 `uni` storage（key `zju1-token`），`api.js` 自动加 `Authorization: Bearer`，401 时清 token 并跳登录页；`App.vue` 启动先 `initAuth()` 校验会话。
-- **管理端**：`/admin` 页面匿名可访问以便显示登录框；`/admin/auth/login`、`/admin/auth/me` 放行，其余 `/admin/*` 业务接口经中间件校验 admin token；token 存 localStorage。
-- **演示凭据**：患者 `18800006362` / `123456`；管理员 `admin` / `admin123`；找回密码用手机号+身份证（`330102199006153241`）双因子，无需短信。
-- 端到端验证通过 34 项（鉴权 22 + 注册 12）：详见第 10 节。
-
-### 2.5 患者自助注册 ✅
-
-- 接口 `POST /auth/register`：手机号即账号，实名身份证唯一。
-- **校验**：手机号正则 `1[3-9]\d{9}`；身份证 15/18 位并校验 GB11643 校验位；自动从身份证解析出生日期与性别。
-- **唯一性**：同一手机号仅允许一个「本人」账号（`ACCOUNT_EXISTS`）；身份证全表唯一（`ID_CARD_EXISTS`）。
-- **注册即登录**：成功后直接签发 JWT，前端自动进入首页。
-- **自动开户**：注册时自动写入 `t_patient_card` 一张普通就诊卡。
-- 密码 PBKDF2 哈希存储，不落明文。
-- 前端注册页 `pages/register/register`，登录页提供「立即注册 / 找回密码」入口。
-
-### 2.6 多账号数据隔离 ✅
-
-> 修复的缺陷：注册上线后 `/bootstrap` 仍返回全表，导致「就诊人管理」里把不同账号的本人混在一起显示，且能读到他人的预约与消息。
-
-- **`/bootstrap` 按登录账号过滤**（v2 起走 `t_account_patient` 绑定关系）：基础数据公共；就诊人带 `relation`/`is_default`/`card`；卡、预约、取消、支付、通知按账号名下 patient_id 集合；日志按 `operator_id`。
-- **接口级越权防护**：
-  - `/patients`：只返回当前账号绑定的人；`{id}` 详情/修改校验绑定关系，跨账号 → 403；新增时归属由 token 决定（忽略客户端传值）。
-  - 同账号只能有一个「本人」（`SELF_EXISTS` 409），DB 层另有部分唯一索引兜底。
-  - `/appointments`：预约、列表、详情、取消均校验 patient 归属，跨账号 → 403。
-  - `/notifications`：列表/已读/全部已读均校验归属。
-- 验证：`v2_e2e.py` 37 项全 PASS（含跨账号 403、DB 层拒第二本人等）。
-
-### 2.7 数据模型 v2：账号 / 就诊人 / 就诊卡 ✅
-
-> 破坏性重构。起因：「一个账号有多个本人」串显 + `relation` 语义放错表 + 家属无法独立注册。
-
-**新模型**
+## 2. 技术架构
 
 ```
-t_account(account_no PK, id_card_no UNIQUE, pwd_hash)     一人一账号（身份证唯一）
-t_patient(patient_id PK, id_card_no UNIQUE, ...)          自然人，不含账号信息
-t_account_patient(account_no, patient_id, relation, is_default)  绑定关系（多对多）
-t_patient_card(patient_id UNIQUE, card_no UNIQUE, ...)    一人一卡
+                     ┌────────────────────────────────┐
+   浏览器 :5000      │  uni-app H5 (Vue3 + Vite)      │
+   /api/** 同源      │  utils/api.js → /api (proxy)   │
+                     │  utils/db.js → reactive 缓存   │
+                     │  store/index.js → async 事务   │
+                     └──────────────┬─────────────────┘
+                                    │ Vite proxy: /api → :8000（去前缀）
+                     ┌──────────────▼─────────────────┐
+                     │  FastAPI 患者端 app.py         │
+                     │  routers/{auth,catalog,schedules│
+                     │         ,appointments,patients, │
+                     │         messages,bootstrap}     │
+                     │  services.py / account_service  │
+                     │  card_service.py / auth.py      │
+                     │  ↳ 启动时 asyncio 后台清理任务  │
+                     └──────────────┬─────────────────┘
+                                    │ sqlite3 (WAL + BEGIN IMMEDIATE)
+   浏览器 :4000      ┌──────────────▼─────────────────┐
+   /admin           │  FastAPI 管理端 admin_app.py    │
+                     │  admin/index.html（单页 UI）    │
+                     │  ↳ 鉴权中间件保护 /admin/* API  │
+                     └──────────────┬─────────────────┘
+                                    │ 同一 SQLite 文件
+                     ┌──────────────▼─────────────────┐
+                     │  backend/hospital.db            │
+                     │  15 张表                        │
+                     └────────────────────────────────┘
 ```
 
-**为什么 `relation` 必须搬走**：李小宝在妈妈账号下是「家属」，在自己账号下是「本人」——同一人的 relation 因账号视角而异，不能存为 `t_patient` 本体属性。
+**并发安全三道防线**
 
-**核心规则（已实现）**
-- 身份证一人一账号：`t_account.id_card_no UNIQUE`；重复注册 → 409 `ID_CARD_EXISTS`。
-- 一人一卡：`t_patient_card.patient_id UNIQUE`；卡号规则 `KA` + 院区(2) + 日期(8) + 流水(6)，如 `KAQY20261202000003`。
-- 发卡幂等：已有卡直接绑定返回，无卡才创建（`card_service.ensure_card_for_patient`）。
-- **家属可继承**：李小宝被李媛代建过（`P20260002`），本人用自己的手机号注册时复用同一 `patient_id` 与其就诊卡，两个账号各自持有 binding，各自的 relation 独立（李媛视角=家属，自己视角=本人）。
-- 一个账号一个「本人」：应用层 409 + DB 层 `UNIQUE INDEX ... WHERE relation='1'` 双保险。
-- 新增就诊人：按身份证复用自然人，无卡才发卡，绑定到当前账号。
-
-**迁移**：`backend/migrate_v2.py`（破坏性，自动备份 `hospital.db.premigrate-*`）。含外键处理、按身份证去重、旧 relation → 绑定的转换、一人一卡收敛。命令：`python migrate_v2.py --check` / `python migrate_v2.py`。
-
-**注意**：演示库原有两张卡号 `KA2026110001/2` 未改（迁移保留旧号），新发卡才用新规则。
-
-**迁移踩过的坑（已修复，勿重蹈）**
-
-1. **外键悬空**：SQLite 的 `ALTER TABLE ... RENAME` 会把其他表指向它的外键自动改写成*旧表名*。迁移时若直接 rename 再 drop，`t_appointment.card_id`、`t_cancel_record/t_payment/t_notification.patient_id`、`t_slot.appointment_id` 会残留指向 `t_patient_old` / `t_patient_card_old` / `t_appointment_broken`，导致所有 INSERT 报 `no such table`。修复：迁移时先把所有引用表 DROP，最后按新结构统一重建（见 `migrate_v2.py` 步骤 3 与 8，`fix_fk.py` 为通用修复脚本）。
-2. **`t_schedule` 无 `slot_time`**：`/appointments` 列表曾 JOIN `t_schedule` 取 `slot_time` 报 500，实际该字段已冗余在 `t_appointment` 上，去掉 join 即可。
-3. **`models.py` 旧模型**：`PatientIn` / `PatientUpdate` 含 `relation`/`account_no`，与 v2 表结构冲突且易误用，已移除；就诊人请求模型统一放在 `routers/patients.py`（`PatientCreateIn`/`PatientUpdateIn`）。
-4. **`services.update_patient` 的 `relation`**：会写 `t_patient` 不存在的列，已从 allowed 集合移除，relation 只经绑定表更新。
-
-### 2.8 种子数据一致性 ✅
-
-> 修复的缺陷：种子为让界面"有些号已被约走"，直接给号源写 `slot_status='1'`，却不创建预约单 → **720 个号源显示"已占用"但无占用者**，`booked_count` 与 `t_appointment` 对不上（管理端"有效预约 0"却满屏已占用）。
-
-**修复方式**：种子生成预占号源时同步创建配套数据，使所有数据都能由业务逻辑推导：
-
-| 数据 | 处理 |
-|---|---|
-| 4 名虚拟患者（赵敏/钱伟/孙芳/李强） | 写入 `t_patient` + 各一张就诊卡；**不建 `t_account`**（代表"其他就诊人"，不可登录） |
-| 720 条预约单 | 每条预占号源生成 `t_appointment`（`appoint_status='0'`） |
-| 720 条支付流水 | 每条预约生成 `t_payment`（`pay_status='3'` 无需支付） |
-| 号源回填 | 插入后 `UPDATE t_slot SET appointment_id=?` 完成双向关联 |
-
-**循环外键处理**：`t_slot.appointment_id` ↔ `t_appointment.slot_id` 互相引用。插入顺序为：号源（appointment_id 留空）→ 预约 → UPDATE 回填；`init_db(force=True)` 的 DROP 阶段也需先 `PRAGMA foreign_keys = OFF`。
-
-**结果**：管理端统计从"有效预约 0"变为 **720**，与 720 个已占用号源、3024 总号源（可约 2304）完全吻合。
-
-### 2.9 真实支付流程（微信 / 支付宝）✅
-
-> 修复的缺陷：原代码在预约时直接写 `pay_status='3'`（无需支付），却又生成一条 25 元的"支付成功"流水——同一预约单两处状态互相矛盾，且前端根本没有支付环节。
-
-**新的预约-支付闭环**
-
-```
-提交预约  →  appoint_status='0'（待就诊） + pay_status='0'（待支付）
-            锁号成功，不写资金流水
-   ↓ 跳转支付页
-选择渠道  →  POST /appointments/{id}/pay  {pay_channel: "1"|"2"}
-            1=微信  2=支付宝（仅这两种）
-   ↓
-支付成功  →  pay_status='1'（已支付） + 写入 t_payment（pay_type='1'，真实金额与渠道）
-            记录交易号 trade_no，发通知、写日志
-```
-
-**支付方式**：仅支持 **微信(1)** 与 **支付宝(2)**，其他渠道返回 400 `BAD_CHANNEL`。
-
-**关键规则**
-- 待支付预约**没有**资金流水；只有支付成功才写 `t_payment`
-- 重复支付 → 409 `ALREADY_PAID`
-- 超时未支付 → `expire_unpaid_appointments(15)` 自动作废并释放号源（写入取消记录）
-- 已支付取消 → 生成退费流水，**退费渠道沿用原支付渠道**
-- 待支付取消 → 不产生任何退费流水
-
-**前端**
-- 新增 `pages/payment/payment.vue`：显示待付金额、微信/支付宝单选、支付成功弹层
-- `confirm.vue` 预约成功后跳支付页（不再直接跳成功页）
-- `appointments.vue` 待支付订单显示红色「待支付」角标 + 「去支付」入口
-- `appointment-detail.vue` 待支付显示红色提示 + 「去支付 ¥xx」按钮；详情接口附带 `payments` 流水
-
-**种子数据**：720 条历史占用号源的预约统一为 `pay_status='1'`（已支付），支付渠道按序号交替分布（微信 486 / 支付宝 234），与流水表一致。
-
-### 2.10 超时未支付自动释放（惰性校验 + 定期兜底）✅
-
-> 修复的缺陷：`expire_unpaid_appointments()` 写了但**没有任何调用方**，等于死代码 —— 未支付的预约会永久占着号源。
-
-**双机制设计**
-
-| 机制 | 触发时机 | 职责 | 精度 |
-|---|---|---|---|
-| **惰性校验** | 查号源 / 抢号时 | 保证用户视角永远是真实状态 | 毫秒级精确 |
-| **定期兜底** | 后台每 60 秒 | 清理无人访问的过期单，物理释放 | ±60 秒 |
-
-核心认知：**"号源能不能约"由惰性校验决定，"数据库状态何时变更"由兜底决定。** 不必也不应追求"刚好 15:00.000 释放"。
-
-**惰性校验的三处接入**
-1. `GET /slots` → 查询前先 `expire_unpaid_appointments(schedule_id=...)`，只清理该排班
-2. `book_appointment()` → 目标号源被超时预约占用时，当场作废并释放（同一事务内），然后重新读取 version 继续扣减
-3. `is_payment_expired(appoint_time)` → 纯函数，`now - appoint_time > 15min`，不依赖任何字段被更新过
-
-**定期兜底**（[app.py](zju1-appointment/backend/app.py)）
-```python
-async def _expire_loop():
-    while True:
-        expire_unpaid_appointments(15)   # 全局清理
-        await asyncio.sleep(60)
-```
-在 `lifespan` 中 `asyncio.create_task` 启动，关闭时 `task.cancel()`。
-
-**超时作废的完整动作**（事务内原子完成）
-- 预约 `appoint_status` 0→1，`cancel_reason='超时未支付自动取消'`
-- 排班 `booked_count-1` / `remain_count+1` / `version+1`，满号则恢复为正常
-- 号源 `slot_status='1'→'0'`，清空 `appointment_id` 与 `lock_time`
-- 写 `t_cancel_record`（operator=`system`，release_flag=1，refund_flag=0）
-- 写操作日志（biz_type='03'）
-
-**验证**：`expire_e2e.py` 22 项全 PASS，覆盖纯函数判断、惰性清理、全局兜底、未超时不误杀、抢号时惰性释放后被他人成功抢到；后台任务实测日志 `[expire] 已释放 1 个超时未支付预约的号源`。
-
-### 2.11 并发抢号：号源级乐观锁 ✅
-
-> 压测发现的问题：乐观锁原本锁在**排班级**（`t_schedule.version`），导致同一排班下**不同号源互相踩踏**——5 个人抢 5 个不同号源，只有 1 人成功，其余 4 人被误判为 `SLOT_TAKEN`。虽无超卖（安全），但体验不可接受。
-
-**修复**：把乐观锁下沉到**号源级**。
-
-| 层 | 原方案 | 新方案 |
-|---|---|---|
-| 锁粒度 | `t_schedule.version`（一个排班一把锁） | `t_slot.version`（一个号源一把锁） |
-| 扣减顺序 | 先排班后号源 | **先号源**（含 version 校验）后排班 |
-| 排班汇总 | 参与 version 校验 | 改为原子 `booked_count+1 / remain_count-1`，不再卡 version |
-
-**关键 SQL**
-
-```sql
--- 1. 号源条件更新：版本不符或已占用都会 rowcount=0
-UPDATE t_slot SET slot_status='1', version=version+1, lock_time=?, update_time=?
-WHERE slot_id=? AND slot_status='0' AND version=?;
-
--- 2. 排班汇总原子自增（不参与并发校验）
-UPDATE t_schedule
-SET booked_count=booked_count+1, remain_count=remain_count-1, version=version+1
-WHERE schedule_id=? AND remain_count>0;
-```
-
-号源释放（取消 / 超时作废）同样 `version=version+1`，保持语义一致。
-
-**接口变更**：`BookIn.slot_version`（号源级，推荐）；`BookIn.version`（排班级）降级为可选兼容字段。前端 `schedule.vue` 记录 `flow.slotVersion = slot.version`，`store` 提交时传 `slot_version`。
-
-**压测结果对比**
-
-| 场景 | 修复前 | 修复后 |
-|---|---|---|
-| 20 个不同就诊人抢**同一号源** | 1 成功 / 19 拒绝 | **1 成功 / 19 拒绝**（无超卖，不变） |
-| 5 个不同就诊人抢**同排班 5 个不同号源** | **1 成功 / 4 误拒** | **5 成功 / 0 失败** ✅ |
-| 号源上的有效预约数 | 1（正确） | 1（正确） |
-
-### 2.12 支付超时校验与页面状态刷新 ✅
-
-> 修复的三个缺陷：
-> 1. **`pay_appointment` 不校验 15 分钟时限** —— 只检查"就诊日 00:00"，超时单在兜底任务未跑时仍可支付成功
-> 2. **16 个页面都没有 `onShow`** —— 「我的预约」重新展示时不刷新，后台已释放的号源仍显示"待就诊"
-> 3. **错误文案错误** —— 超时说成"已过就诊时间"
-
-**① 后端：双时限校验**
-
-```python
-# 时限一：下单后 15 分钟内（与兜底清理口径一致）
-if is_payment_expired(a["appoint_time"]):
-    raise BizError("PAY_TIMEOUT", "支付超时（超过 15 分钟），号源已释放，请重新预约")
-# 时限二：不得晚于就诊日 00:00
-deadline = datetime.fromisoformat(a["visit_date"] + "T00:00:00")
-if datetime.now() >= deadline:
-    raise BizError("TIMEOUT", "已过就诊时间，无法支付")
-```
-
-`PAY_TIMEOUT` 映射为 409。
-
-**② 前端：`onShow` 静默刷新**
-
-`store` 新增 `refresh()`（失败不打扰用户，静默保留旧数据），接入三个关键页面：
-
-| 页面 | 行为 |
-|---|---|
-| `appointments.vue` | 每次展示拉最新，别人的取消/后台释放/支付结果都能反映 |
-| `appointment-detail.vue` | 同上 |
-| `payment.vue` | 同 + 每秒 tick 检查超时 |
-
-**③ 支付页倒计时 + 超时弹层**
-
-- 基于 `appoint_time + 15min` 计算剩余时间，每秒刷新 `剩余 14:32`
-- 剩余 ≤ 0 或后端已作废 → 按钮禁用、显示"支付已超时，号源已释放"
-- 弹层提供「重新预约」入口
-- 支付返回 `PAY_TIMEOUT` / `TIMEOUT` / `STATUS` 时也弹超时提示（而非泛化"支付失败"）
-
-**验证**：`pay_timeout_e2e.py` 10 项全 PASS —— 超时支付返回 `PAY_TIMEOUT` 且不生成流水、14 分钟边界内可付、就诊日已过返回 `TIMEOUT`。
-
-**顺带修的测试缺陷**：多个测试脚本硬编码日期 `2026-12-03` 或选"当天"排班，跨过午夜后必然失败。已改为动态取「就诊日晚于今天」的排班，并从测试患者已有预约中排除，避免互相污染。
-
-**④ 预约详情页也显示倒计时**
-
-原先只有支付页有倒计时，详情页仅显示"待支付"文字。现已补齐（`appointment-detail.vue`）：
-
-- 新增「剩余支付时间」行，`mm:ss` 每秒刷新，剩余 ≤0 显示灰字「已超时」
-- 提示条动态显示「请在 <countdown> 内完成缴费」，超时切换为「支付已超时，号源将被自动释放」
-- 超时瞬间自动调 `store.refresh()` 同步后端真实状态（可能已被兜底任务作废）
-- `onHide` / `onUnload` 清理定时器，避免内存泄漏
-
-验证：`countdown_logic_test.py` 8 项边界全 PASS（刚下单 14:59、5 分钟后 09:59、剩 30 秒、超时 1 秒即 expired、已支付不算超时、后端已作废视为超时、非法时间不崩溃）；真实数据实测 13 分钟前下单剩余 `01:59`。
+1. `BEGIN IMMEDIATE` 事务：SQLite 写锁串行化
+2. `t_slot.version` 号源级乐观锁：同号源严格串行，不同号源互不影响
+3. 条件更新 `WHERE slot_status='0'`：即使版本判断被绕过也不会重复占用
 
 ---
 
-## 3. 技术架构
+## 3. 目录结构
 
 ```
-                  ┌──────────────────────────┐
-   浏览器 :5000   │ uni-app H5 (Vue3)        │
-                  │ src/utils/api.js → HTTP  │
-                  └───────────┬──────────────┘
-                              │ REST 127.0.0.1:8000
-                  ┌───────────▼──────────────┐
-                  │ FastAPI 患者端 app.py    │
-                  │ routers/* + services.py  │
-                  └───────────┬──────────────┘
-                              │ sqlite3 (WAL)
-   浏览器 :4000   ┌───────────▼──────────────┐
-   /admin         │ FastAPI 管理端 admin_app │
-                  │ admin/index.html         │
-                  └───────────┬──────────────┘
-                              │ 同一 SQLite
-                  ┌───────────▼──────────────┐
-                  │ backend/hospital.db      │
-                  │ 12 张业务表              │
-                  └──────────────────────────┘
-```
-
-**并发安全**：两个进程共用同一 DB，SQLite WAL 模式 + `BEGIN IMMEDIATE` 事务保证写串行化；乐观锁（`t_schedule.version`）防超卖。
-
----
-
-## 4. 目录结构
-
-```
-zju1-appointment/
+BookSlot/
 ├── HANDOFF.md                    ← 本文档
-├── start-dev.bat                 ← 一键启动（前台显示进度，服务后台运行；4000/8000/5000）
-├── stop-dev.bat                  ← 一键停止
-├── logs/                         ← 后台服务日志（运行时生成；建议加入 .gitignore）
+├── README.md                     ← 面向使用者的简要说明
+├── start-dev.bat                 ← 一键启动（前台显示进度，服务后台运行）
+├── stop-dev.bat                  ← 一键停止（按端口杀进程树）
+├── vite.config.js                ← /api 代理到 8000（模拟生产同域，无 CORS）
+├── package.json / pnpm-lock.yaml
+├── index.html
+├── logs/                         ← 运行时日志（已 gitignore）
 ├── src/
-│   ├── App.vue                   ← onLaunch 调 store.bootstrap()
+│   ├── App.vue                   ← onLaunch → store.initAuth()
 │   ├── main.js
+│   ├── pages.json                ← 17 个页面路由
 │   ├── manifest.json             ← h5.devServer.port = 5000
 │   ├── utils/
-│   │   ├── api.js                ← 所有 REST 调用，BASE_URL=/api（Vite 代理同域转发）
+│   │   ├── api.js                ← REST 封装，自动带 Bearer，401 清 token 跳登录
+│   │   ├── auth-store.js         ← 401 回调桥接（避免循环依赖）
 │   │   └── db.js                 ← reactive 内存库，loadFromBackend() 拉全量
-│   ├── store/index.js            ← async 业务事务
-│   └── pages/                    ← 13 个页面（computed 读 db().t_xxx）
+│   ├── store/index.js            ← 认证 + 预约/支付/取消/就诊人/消息（全 async）
+│   └── pages/                    ← 17 个页面
+│       ├── login / register / reset-password    ← 认证
+│       ├── index / notice / department / doctors / schedule / confirm
+│       ├── payment                ← 支付页（微信 / 支付宝 + 倒计时）
+│       ├── success
+│       ├── appointments / appointment-detail    ← 我的预约 / 详情（含倒计时）
+│       ├── patients / patient-edit              ← 就诊人管理
+│       └── messages / mine
 ├── backend/
-│   ├── app.py                    ← 患者端 FastAPI（8000）
-│   ├── admin_app.py              ← 管理端 FastAPI（4000）
-│   ├── admin/index.html          ← 排班维护单页 UI
-│   ├── schema.sql                ← 12 张表 DDL
-│   ├── database.py               ← 连接/WAL/事务工具
-│   ├── seed.py                   ← 演示数据种子
-│   ├── services.py               ← 核心业务事务（乐观锁/取消回补）
+│   ├── app.py                    ← 患者端 FastAPI（8000）+ 后台清理任务
+│   ├── admin_app.py              ← 管理端 FastAPI（4000）+ 鉴权中间件
+│   ├── admin/index.html          ← 排班维护单页（内嵌登录框）
+│   ├── schema.sql                ← 15 张表 DDL
+│   ├── database.py               ← 连接 / WAL / 事务 / init_db
+│   ├── auth.py                   ← 零依赖 JWT(HS256) + PBKDF2 密码哈希
+│   ├── account_service.py        ← 账号-就诊人绑定、默认就诊人
+│   ├── card_service.py           ← 就诊卡发卡（卡号规则 + 幂等）
+│   ├── services.py               ← 预约/支付/取消/超时释放核心事务
 │   ├── models.py                 ← Pydantic 请求体
-│   ├── routers/                  ← catalog/schedules/appointments/patients/messages/bootstrap
-│   ├── requirements.txt          ← fastapi/uvicorn/pydantic
-│   ├── smoke_test.py             ← 后端自检脚本
+│   ├── seed.py                   ← 演示数据种子（含虚拟占号患者）
+│   ├── routers/
+│   │   ├── auth.py               ← 注册/登录/改密/找回/鉴权依赖
+│   │   ├── catalog.py            ← 院区/科室/医生
+│   │   ├── schedules.py          ← 排班/号源（含惰性清理）
+│   │   ├── appointments.py       ← 预约/支付/取消/记录
+│   │   ├── patients.py           ← 就诊人（归属校验）
+│   │   ├── messages.py           ← 消息与日志
+│   │   └── bootstrap.py          ← 按账号聚合全量数据
+│   ├── migrate_v2.py             ← 旧模型 → v2 迁移（破坏性，自动备份）
+│   ├── fix_fk.py                 ← 悬空外键修复工具
+│   ├── requirements.txt / requirements-dev.txt
 │   ├── .venv/                    ← Python 虚拟环境
 │   └── hospital.db               ← SQLite 数据库（运行时生成）
-└── README.md
+└── dist/build/h5/                ← 已构建 H5 产物
 ```
 
 ---
 
-## 5. 环境常量
+## 4. 环境常量
 
 | 项 | 路径 |
 |---|---|
 | Node | `C:\Users\657165\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\node\bin\node.exe` |
 | PNPM | `C:\Users\657165\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\pnpm\bin\pnpm.mjs` |
-| Python venv | `C:\Users\657165\Desktop\软件工程\zju1-appointment\backend\.venv\Scripts\python.exe` |
-| 数据库 | `C:\Users\657165\Desktop\软件工程\zju1-appointment\backend\hospital.db` |
+| Python venv | `C:\Users\657165\Desktop\软件工程\BookSlot\backend\.venv\Scripts\python.exe` |
+| 数据库 | `C:\Users\657165\Desktop\软件工程\BookSlot\backend\hospital.db` |
+
+**环境变量**
+
+| 变量 | 默认 | 说明 |
+|---|---|---|
+| `ZJU1_JWT_SECRET` | `zju1-appointment-demo-secret-change-me` | JWT 签名密钥，**真实部署必须修改** |
+| `ZJU1_TOKEN_TTL` | `604800`（7 天） | token 有效期（秒） |
+| `ZJU1_DB_PATH` | `backend/hospital.db` | 数据库路径（测试脚本用它指向临时库） |
 
 ---
 
-## 6. 启动与停止
+## 5. 数据库设计（15 张表）
 
-### 一键（推荐）
+### 5.1 表清单
 
-双击 `start-dev.bat` → 脚本窗口停在**前台**实时显示进度，服务在**后台运行**：
+| # | 表 | 说明 | 行数（种子） |
+|---|---|---|---|
+| 1 | `t_campus` | 院区（庆春 / 总部一期·余杭 / 之江） | 3 |
+| 2 | `t_department` | 科室（按院区独立组织） | 42 |
+| 3 | `t_doctor` | 医生（每科室 1 名） | 42 |
+| 4 | `t_schedule` | 医生排班（含汇总号源数与 version） | 504 |
+| 5 | `t_slot` | 号源明细（最小并发粒度，含 version） | 3024 |
+| 6 | `t_patient` | **自然人**（身份证唯一，不含账号信息） | 6 |
+| 7 | `t_patient_card` | 就诊卡（一人一卡） | 6 |
+| 8 | `t_account` | **账号**（手机号主键，身份证唯一） | 1 |
+| 9 | `t_account_patient` | **账号-就诊人绑定**（承载 relation / is_default） | 2 |
+| 10 | `t_appointment` | 预约记录（状态机 + 支付状态） | 720 |
+| 11 | `t_cancel_record` | 取消记录（release_flag / refund_flag） | 0 |
+| 12 | `t_payment` | 支付 / 退费流水 | 720 |
+| 13 | `t_notification` | 消息通知 | 0 |
+| 14 | `t_operation_log` | 操作日志（只追加） | 0 |
+| 15 | `t_admin` | 管理员账号 | 1 |
+
+### 5.2 核心数据模型（v2）
+
+```
+t_account(account_no PK, id_card_no UNIQUE, pwd_hash, account_status)
+    │  一人一账号：身份证唯一
+    │
+t_account_patient(account_no, patient_id, relation, is_default, PK(account_no,patient_id))
+    │  多对多绑定；relation 1本人/2家属/3朋友
+    │  部分唯一索引：UNIQUE(account_no) WHERE relation='1' —— 一个账号只能有一个本人
+    │
+t_patient(patient_id PK, id_card_no UNIQUE, patient_name, phone, gender, birth_date)
+    │  自然人本体，不含任何账号属性
+    │
+t_patient_card(card_id PK, card_no UNIQUE, patient_id UNIQUE, card_type, campus_id, balance)
+       一人一卡：patient_id 唯一
+```
+
+**为什么 `relation` 必须在绑定表上**
+
+> 李小宝在妈妈账号下是「家属」，在自己账号下是「本人」——同一人的 relation 因账号视角而异，不能存为自然人的本体属性。
+
+**家属继承机制**
+
+```
+妈妈代建李小宝 → t_patient 新建 P20260002
+                t_account_patient(18800006362, P20260002, relation=2)
+                t_patient_card 自动发卡 KAQY...
+
+李小宝本人注册 → 按身份证匹配到已有 P20260002（复用，不新建）
+                t_account 新建账号
+                t_account_patient(新账号, P20260002, relation=1)  ← 新增一行
+                t_patient_card 复用同一张卡
+```
+
+结果：两张绑定记录、同一自然人、同一张卡，各自 relation 独立。
+
+### 5.3 关键状态码
+
+| 字段 | 取值 |
+|---|---|
+| `t_slot.slot_status` | `0` 可约 / `1` 已占用 / `2` 已释放（停诊） |
+| `t_schedule.schedule_status` | `1` 正常 / `2` 停诊 / `3` 已满 |
+| `t_appointment.appoint_status` | `0` 待就诊 / `1` 已取消 / `2` 已过期 / `3` 已冻结 |
+| `t_appointment.pay_status` | `0` 待支付 / `1` 已支付 / `2` 已退费 / `3` 无需支付 |
+| `t_payment.pay_type` | `1` 挂号支付 / `2` 取消退费 |
+| `t_payment.pay_channel` | `1` 微信 / `2` 支付宝 |
+| `t_account_patient.relation` | `1` 本人 / `2` 家属 / `3` 朋友 |
+
+---
+
+## 6. API 契约
+
+### 6.1 患者端（8000）
+
+除 `/auth/*`、`/health`、`/` 外，全部需要 `Authorization: Bearer <patient token>`。
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| POST | `/auth/register` | 注册（手机号 + 身份证实名，成功即登录） |
+| POST | `/auth/login` | 登录 |
+| GET | `/auth/me` | 当前患者 |
+| POST | `/auth/change-password` | 改密（需旧密码） |
+| POST | `/auth/reset-password` | 找回密码（手机号 + 身份证双因子） |
+| POST | `/auth/logout` | 退出（前端清 token） |
+| GET | `/bootstrap` | **按账号聚合**：公共数据 + 本人就诊人/卡/预约/消息/日志 |
+| GET | `/campuses` `/departments` `/doctors` | 公共主数据 |
+| GET | `/schedules` `/slots` | 排班 / 号源（`/slots` 前先惰性清理超时单） |
+| POST | `/appointments` | 预约（body 含 `slot_version`）→ 返回待支付单 |
+| GET | `/appointments` | 我的预约（自动限定本人） |
+| GET | `/appointments/{id}` | 详情（附 `payments` 流水） |
+| POST | `/appointments/{id}/pay` | 支付（`pay_channel`: 1微信 / 2支付宝） |
+| POST | `/appointments/{id}/cancel` | 取消（已支付则生成退费流水） |
+| GET | `/cancel-records` | 取消记录 |
+| GET/POST/PUT | `/patients`、`/patients/{id}`、`/patients/{id}/default` | 就诊人管理 |
+| GET | `/patient-cards` | 就诊卡 |
+| GET/POST | `/notifications`、`/notifications/{id}/read`、`/notifications/read-all` | 消息 |
+| GET | `/operation-logs` | 操作日志（仅本人） |
+| GET | `/health` | 健康检查 + 表计数 |
+| POST | `/reset-demo` | 重置演示数据 |
+
+### 6.2 管理端（4000）
+
+除 `/admin` 页面与 `/admin/auth/*` 外，需 `Authorization: Bearer <admin token>`（中间件统一校验）。
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/admin` | 排班维护单页（匿名可访问，显示登录框） |
+| POST | `/admin/auth/login` | 管理员登录 |
+| GET | `/admin/auth/me` | 当前管理员 |
+| GET | `/admin/catalog` | 院区/科室/医生下拉 |
+| GET | `/admin/stats` | 概览（排班/号源/可约/停诊/有效预约） |
+| GET | `/admin/schedules` | 排班查询（多条件） |
+| GET | `/admin/schedules/{id}/slots` | 号源明细 |
+| POST | `/admin/schedules/batch` | 批量生成（按 schedule_id 幂等） |
+| PUT | `/admin/schedules/{id}` | 编辑（诊室/挂号费） |
+| PATCH | `/admin/schedules/{id}/status` | 停诊 / 复诊 |
+| DELETE | `/admin/schedules/{id}` | 删除（有有效预约则 409） |
+
+### 6.3 错误码约定
+
+| code | HTTP | 含义 |
+|---|---|---|
+| `UNAUTHORIZED` | 401 | 未登录 / token 过期 |
+| `BAD_CREDENTIALS` | 401 | 账号或密码错误 |
+| `ACCOUNT_EXISTS` | 409 | 手机号已注册 |
+| `ID_CARD_EXISTS` | 409 | 身份证已注册账号 |
+| `BAD_PHONE` / `BAD_ID_CARD` / `BAD_NAME` | 400 | 注册参数非法 |
+| `SLOT_TAKEN` | 409 | 号源被抢占（并发） |
+| `DUPLICATE` | 409 | 同就诊人同排班已有有效预约 |
+| `ALREADY_PAID` | 409 | 重复支付 |
+| `PAY_TIMEOUT` | 409 | 超过 15 分钟支付时限 |
+| `TIMEOUT` | 409 | 超过就诊日 00:00 |
+| `STATUS` | 409 | 当前状态不允许该操作 |
+| `BAD_CHANNEL` | 400 | 支付渠道非 1/2 |
+| `FORBIDDEN` | 403 | 跨账号访问他人数据 |
+| `SELF_EXISTS` | 409 | 该账号已有本人就诊人 |
+| `ALREADY_BOUND` | 409 | 该就诊人已在本账号下 |
+
+---
+
+## 7. 关键业务逻辑
+
+### 7.1 预约（号源级乐观锁）
+
+```sql
+-- ① 号源条件更新：版本不符或已占用 → rowcount=0
+UPDATE t_slot
+SET slot_status='1', version=version+1, lock_time=?, update_time=?
+WHERE slot_id=? AND slot_status='0' AND version=?;
+
+-- ② 排班汇总原子自增（不参与并发校验）
+UPDATE t_schedule
+SET booked_count=booked_count+1, remain_count=remain_count-1, version=version+1
+WHERE schedule_id=? AND remain_count>0;
+```
+
+两条 rowcount 都必须为 1，否则整体回滚 → `SLOT_TAKEN`。
+
+**为什么锁号源而不是排班**：排班级 version 会让同排班不同号源互相踩踏（实测 5 连发只成功 1 个）；号源级锁下 5/5 全成功，而同一号源仍严格串行（20 并发 1 成功）。
+
+### 7.2 支付（微信 / 支付宝）
+
+```
+提交预约 → appoint_status='0' + pay_status='0'（待支付），锁号但不写流水
+   ↓ 跳转支付页
+选择渠道 → POST /appointments/{id}/pay {pay_channel: "1"|"2"}
+   ↓
+支付成功 → pay_status='1' + 写 t_payment（pay_type='1'，真实金额 + 渠道 + trade_no）
+```
+
+**双时限校验**（缺一不可）：
+
+```python
+if is_payment_expired(a["appoint_time"]):        # ① 下单 15 分钟内
+    raise BizError("PAY_TIMEOUT", "支付超时（超过 15 分钟），号源已释放，请重新预约")
+if datetime.now() >= 就诊日00:00:                 # ② 不晚于就诊日 00:00
+    raise BizError("TIMEOUT", "已过就诊时间，无法支付")
+```
+
+仅待支付单可被支付；重复支付 → `ALREADY_PAID`；渠道非 1/2 → `BAD_CHANNEL`。
+
+### 7.3 超时未支付自动释放（惰性校验 + 定期兜底）
+
+| 机制 | 触发时机 | 精度 |
+|---|---|---|
+| **惰性校验** | `GET /slots`、`book_appointment` 抢号前 | 毫秒级（用户视角永远准确） |
+| **定期兜底** | 后台 asyncio 每 60 秒全局扫描 | ±60 秒 |
+
+> 核心认知：**"号源能不能约"由惰性校验决定，"数据库状态何时变"由兜底决定。** 不追求"刚好 15:00.000 释放"。
+
+**超时作废的完整动作**（单事务原子完成）
+
+- 预约 `appoint_status` 0→1，`cancel_reason='超时未支付自动取消'`
+- 排班 `booked_count-1` / `remain_count+1` / `version+1`，满号恢复为正常
+- 号源 `slot_status` 1→0、`version+1`，清空 `appointment_id` / `lock_time`
+- 写 `t_cancel_record`（operator=`system`，release_flag=1，refund_flag=0）
+- 写操作日志（biz_type=`03`）
+
+**后台任务**（`app.py` 的 `lifespan`）
+
+```python
+async def _expire_loop():
+    while True:
+        n = expire_unpaid_appointments(15)      # 全局清理
+        if n: print(f"[expire] 已释放 {n} 个超时未支付预约的号源")
+        await asyncio.sleep(60)
+```
+
+### 7.4 取消预约
+
+- 前置：`appoint_status='0'` 且未过就诊日 00:00（否则 `TIMEOUT`）
+- 状态 0→1，号源回补（`booked_count-1` / `remain_count+1` / 双向 version+1）
+- 已支付 → 写退费流水（`pay_type='2'`，**退费渠道沿用原支付渠道**），预约 `pay_status='2'`
+- 待支付 → 只改状态，**不产生退费流水**
+- 写取消记录 + 日志 + 通知
+
+### 7.5 就诊卡规则
+
+- 卡号规则：`KA` + 院区码(2) + 日期(8) + 流水(6)，如 `KAQY20261214000001`
+- 一人一卡：`t_patient_card.patient_id UNIQUE`
+- 发卡幂等：`ensure_card_for_patient()` 已有卡直接返回，无卡才创建
+- 注册、新增就诊人时自动调用
+
+### 7.6 管理端排班生成
+
+- `schedule_id` = `PB{YYYYMMDD}{doctor_id}{period}`，已存在则跳过（幂等）
+- 每个排班按 `total_count` 生成对应号源，时段按 A/P 各 6 个半小时循环
+- 停诊：可约 slot → `'2'`，`schedule_status='2'`
+- 复诊：slot `'2'`→`'0'`，按可约数重算 `remain_count` 与 `schedule_status`
+
+---
+
+## 8. 认证鉴权
+
+### 8.1 实现方式（零依赖）
+
+- **JWT**：标准库手写 HS256（base64url + HMAC-SHA256），不引入 jose/pyjwt
+- **密码**：PBKDF2-HMAC-SHA256，12 万次迭代，格式 `pbkdf2_sha256$iter$salt$hash`
+- **载荷**：`{sub, role, account_no, patient_id, iat, exp}`
+
+### 8.2 双角色隔离
+
+| 角色 | 用途 | 保护范围 |
+|---|---|---|
+| `patient` | 患者端 | `app.py` 的 6 个业务 router 挂 `Depends(current_user)` |
+| `admin` | 管理端 | `admin_app.py` 中间件拦截全部 `/admin/*` API |
+
+跨角色使用 token → 401。
+
+### 8.3 前端 token 流转
+
+```
+登录/注册成功 → setToken(uni storage: zju1-token)
+   ↓
+api.js request() 自动加 Authorization: Bearer
+   ↓
+401 → clearToken() → onUnauthorized() → reLaunch 登录页
+```
+
+`App.vue` 启动调 `initAuth()`：有 token 则 `/auth/me` 校验，成功拉数据，失败跳登录。
+
+### 8.4 演示凭据
+
+| 角色 | 账号 | 密码 |
+|---|---|---|
+| 患者 | `18800006362` | `123456` |
+| 管理员 | `admin` | `admin123` |
+
+找回密码需身份证 `33010219900615324X`（李媛）。
+
+---
+
+## 9. 多账号数据隔离
+
+### 9.1 `/bootstrap` 过滤规则
+
+| 数据 | 过滤依据 |
+|---|---|
+| 院区 / 科室 / 医生 / 排班 / 号源 | 公共，全量返回 |
+| `t_patient` | `JOIN t_account_patient WHERE account_no=?`，带 `relation` / `is_default` / `card` |
+| `t_patient_card` / `t_appointment` / `t_cancel_record` / `t_payment` / `t_notification` | 当前账号名下 patient_id 集合 |
+| `t_operation_log` | `operator_id = account_no` |
+
+### 9.2 接口级越权防护
+
+- `/patients`：只返回绑定的人；`{id}` 详情/修改校验绑定关系，跨账号 → 403；新增归属由 token 决定（忽略客户端传值）
+- `/appointments`：预约、列表、详情、支付、取消均校验 patient 归属
+- `/notifications`：列表/已读/全部已读均校验归属
+- 同账号只能一个「本人」：应用层 409 + DB 层 `UNIQUE(account_no) WHERE relation='1'`
+
+---
+
+## 10. 前端要点
+
+### 10.1 数据流
+
+```
+后端 /bootstrap  →  db.js reactive 缓存（12 张表原地 splice）
+                        ↓
+              页面 computed 读 db().t_xxx（无需改动）
+                        ↓
+              store 写操作 → REST → loadFromBackend() 刷新
+```
+
+保留同步 `db()` 接口，页面 computed 零改动，这是当初能平滑迁移的关键设计。
+
+### 10.2 页面刷新策略
+
+| 页面 | 刷新时机 |
+|---|---|
+| `appointments` / `appointment-detail` / `payment` | `onShow` 调 `store.refresh()`（静默，失败不打扰） |
+| `payment` / `appointment-detail` | 每秒 tick 计算倒计时，超时瞬间自动 refresh |
+
+> 全量 17 个页面中仅这 3 个需要；其余页面数据来自 `/bootstrap`，切换时缓存已是最新。
+
+### 10.3 支付倒计时
+
+- 基于 `appoint_time + 15min` 计算剩余，`mm:ss` 每秒刷新
+- 剩余 ≤ 0 或后端已作废 → 按钮禁用、显示「支付已超时，号源已释放」
+- 支付页与预约详情页**都有**倒计时（详情页曾有遗漏，已补）
+
+---
+
+## 11. 验证记录
+
+### 11.1 测试脚本清单
+
+| 脚本 | 覆盖 | 结果 |
+|---|---|---|
+| `smoke_test.py` | 建库/种子/乐观锁/重复拦截/取消回补/三表一致 | PASS |
+| `v2_e2e.py` | 账号/绑定/一人一卡/家属继承/跨账号 403 | 37 项 PASS |
+| `bugcheck_v2.py` | 两端全接口冒烟（预约/就诊人/消息/管理端） | 28 项 PASS |
+| `payment_e2e.py` | 微信/支付宝支付、重复支付、渠道校验、退费 | 23 项 PASS |
+| `expire_e2e.py` | 超时释放（惰性 + 兜底）、未超时不误杀 | 22 项 PASS |
+| `pay_timeout_e2e.py` | 支付双时限、边界 14 分钟、不生成流水 | 10 项 PASS |
+| `countdown_logic_test.py` | 倒计时纯逻辑边界 | 8 项 PASS |
+| `concurrency_pure_test.py` | 20 人抢同一号源 → 无超卖 | PASS |
+| `concurrency_multislot_test.py` | 5 人抢不同号源 → 5/5 成功 | PASS |
+| `auth_selftest.py` | JWT/密码哈希自检 | PASS |
+
+> 注意：`payment_e2e.py` 等依赖 `httpx`（`requirements-dev.txt`），部分用 `fastapi.testclient`。
+
+### 11.2 关键实测数据
+
+| 场景 | 结果 |
+|---|---|
+| 20 人并发抢同一号源 | 1 成功 / 19 `SLOT_TAKEN`，号源仅 1 条有效预约 |
+| 5 人并发抢同排班 5 个不同号源 | **5/5 全成功**（修复前仅 1/5） |
+| 超时后支付 | 409 `PAY_TIMEOUT`，不生成流水 |
+| 14 分钟时支付 | 200 成功（边界内） |
+| 种子数据一致性 | 720 预占号源 ↔ 720 预约 ↔ 720 流水，`booked_count` 100% 吻合 |
+| 全库外键 | `PRAGMA foreign_key_check` 无异常，无悬空外键 |
+
+### 11.3 数据自洽性（2026-12-14 复核）
+
+```
+t_campus 3 / t_department 42 / t_doctor 42 / t_schedule 504 / t_slot 3024
+t_patient 6（2 演示 + 4 虚拟占号）/ t_account 1 / t_account_patient 2 / t_patient_card 6
+t_appointment 720 / t_payment 720（微信 486 / 支付宝 234）
+t_slot 已占用 720 / 可约 2304
+```
+
+---
+
+## 12. 启动与停止
+
+### 12.1 一键（推荐）
+
+双击 `start-dev.bat`，脚本窗口停在**前台**显示进度，服务在**后台运行**：
 
 ```
 Starting services in background (no service windows)...
@@ -393,223 +570,167 @@ Waiting for ports to come up (max 90s):
 All 3 ports are up.
 ```
 
-| 服务 | 地址 | 日志文件 |
+**刻意不用 `--reload`**：uvicorn reload 会派生 watchdog 子进程，后台模式下清理不干净；改为代码更新后重启脚本。
+
+停止：双击 `stop-dev.bat`（按端口 `taskkill /T /F` 杀进程树 + 清理孤儿 spawn + 复查端口）。
+
+### 12.2 手动启动
+
+```powershell
+$ROOT = "C:\Users\657165\Desktop\软件工程\BookSlot"
+$PY   = "$ROOT\backend\.venv\Scripts\python.exe"
+$NODE = "C:\Users\657165\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\node\bin\node.exe"
+$PNPM = "C:\Users\657165\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\pnpm\bin\pnpm.mjs"
+
+# 管理端 4000
+Start-Process -FilePath $PY -ArgumentList "-m","uvicorn","admin_app:app","--port","4000" -WorkingDirectory "$ROOT\backend"
+# 患者端 8000
+Start-Process -FilePath $PY -ArgumentList "-m","uvicorn","app:app","--port","8000" -WorkingDirectory "$ROOT\backend"
+# 前端 5000
+Start-Process -FilePath $NODE -ArgumentList $PNPM,"run","dev:h5" -WorkingDirectory $ROOT
+```
+
+### 12.3 前端构建
+
+```powershell
+cd "C:\Users\657165\Desktop\软件工程\BookSlot"
+& $NODE $PNPM run build:h5      # 产出 dist/build/h5/
+```
+
+> **必须在项目目录执行**，在父目录会报 `ERR_PNPM_NO_IMPORTER_MANIFEST_FOUND`。
+
+---
+
+## 13. 已知问题 / 注意事项
+
+1. **沙箱端口清理**：DSH 沙箱内部分进程受隔离保护，`taskkill` 可能报"进程未找到"但端口仍 LISTENING；用户桌面双击 bat 无此问题。
+2. **三个端口均监听 `0.0.0.0`**：局域网可访问，无 HTTPS、无速率限制，**仅供课程演示**，详见 13.2 安全影响。
+3. **Vite 代理仅 dev/preview 生效**：`BASE_URL='/api'` 依赖 `vite.config.js` 的 proxy；纯静态部署（无 Vite）需改回绝对地址或配真实反代。
+4. **JWT 默认密钥与演示密码写在代码里**：真实部署必须改 `ZJU1_JWT_SECRET` 并重置密码。
+5. **支付是模拟的**：只记录流水，未对接真实微信/支付宝网关。
+6. **两进程共用 SQLite**：依赖 WAL + `BEGIN IMMEDIATE`，已验证串行化；高并发生产场景应换 PostgreSQL。
+7. **种子只生成未来 14 天排班**：库放超过 14 天后所有排班过期，需重新执行 `init_db(force=True)` + `seed_database()`。**这是最容易踩的坑**——页面显示"该时段未排班"通常就是这个原因。
+8. **测试脚本有过日期硬编码教训**：曾用固定日期导致跨午夜必然失败，现已改为动态取「就诊日晚于今天」的排班，并从测试患者已有预约中排除，避免互相污染。新增测试请遵循此模式。
+9. **签到就诊 / 候诊叫号**：用户明确不做，未纳入范围。
+
+### 13.1 破坏性迁移遗留教训
+
+1. **外键悬空**：SQLite 的 `ALTER TABLE ... RENAME` 会把其他表指向它的外键自动改写成*旧表名*。若直接 rename 再 drop，`t_appointment.card_id`、`t_cancel_record/t_payment/t_notification.patient_id`、`t_slot.appointment_id` 会残留指向 `t_patient_old` / `t_patient_card_old` / `t_appointment_broken`，导致所有 INSERT 报 `no such table`。修复方式见 `migrate_v2.py`（先 DROP 引用表，最后统一重建）与 `fix_fk.py`（通用修复）。
+2. **循环外键插入顺序**：`t_slot.appointment_id` ↔ `t_appointment.slot_id` 互相引用。种子插入顺序必须是：号源（appointment_id 留空）→ 预约 → UPDATE 回填；`init_db(force=True)` 的 DROP 阶段需先 `PRAGMA foreign_keys = OFF`。
+3. **`t_schedule` 无 `slot_time`**：`/appointments` 列表曾误 JOIN `t_schedule` 取该字段报 500，实际已冗余在 `t_appointment` 上。
+
+### 13.2 监听 0.0.0.0 的安全影响
+
+三端口已从 `127.0.0.1` 改为 `0.0.0.0`，**任何能连到本机网络的人都可以访问**。课程演示场景通常在同一可信局域网内，风险可控，但必须知道以下几点。
+
+#### 当前暴露面
+
+| 风险项 | 现状 | 影响 |
 |---|---|---|
-| 后台管理端 | http://127.0.0.1:4000/admin | `logs/admin.log` / `logs/admin.err.log` |
-| 患者端 API | http://127.0.0.1:8000/docs | `logs/api.log` / `logs/api.err.log` |
-| 患者端 H5 | http://localhost:5000/ | `logs/frontend.log` / `logs/frontend.err.log` |
+| **管理端无二次防护** | `/admin` 页面匿名可访问（显示登录框），登录即可改排班/删排班 | 局域网内任何人只要知道 `admin/admin123` 就能操作后台 |
+| **演示账号写死** | 患者 `18800006362/123456`、管理员 `admin/admin123` 硬编码在 `seed.py` | 密码可被猜到，等于无认证 |
+| **JWT 默认密钥** | `zju1-appointment-demo-secret-change-me` 写在 `auth.py` 默认值 | 知道密钥即可伪造任意用户 token |
+| **CORS 全放开** | `allow_origins=["*"]` | 任意网页都能调用 API |
+| **`POST /reset-demo` 无鉴权保护** | 任何人可调，会清空并重建整库 | 演示数据随时被清掉 |
+| **Swagger 文档公开** | `/docs` 列出全部接口 | 便于他人直接试探接口 |
 
-停止：双击 `stop-dev.bat`。
+#### 若只在局域网做课程演示
 
-### 手动
+风险可接受，但建议至少做这两项：
+
+1. **改 JWT 密钥**（防止伪造 token）
+   ```powershell
+   $env:ZJU1_JWT_SECRET = "换成你自己的随机长字符串"
+   ```
+   注意：改后已签发的 token 全部失效，需重新登录。
+
+2. **演示结束就关服务**（`stop-dev.bat`），不要让它在后台长期跑。
+
+#### 若要给多人长期访问（同宿舍/同实验室）
+
+按优先级补强：
+
+1. **改掉两个演示密码**：`seed.py` 里 `DEMO_PATIENT_PASSWORD` / `DEMO_ADMIN_PASSWORD` 改为强密码，然后重建库。
+2. **收窄 CORS**：`app.py` / `admin_app.py` 的 `allow_origins` 从 `["*"]` 改为具体来源（如 `["http://192.168.x.x:5000"]`）。
+3. **给 `/reset-demo` 加 admin 鉴权**，或干脆在演示期临时注释该路由。
+4. **防火墙只放行必要端口**：Windows 首次启动 node/uvicorn 会弹窗询问，选择"专用网络"而非"公用网络"，避免把服务暴露到不可信网络（如咖啡馆 WiFi）。
+5. **不在公网环境使用**：本项目无 HTTPS、无速率限制、无登录失败锁定，直接暴露公网等于送人头。
+
+#### 若只想本机用
+
+改回去即可，两处：
 
 ```bat
-cd /d C:\Users\657165\Desktop\软件工程\zju1-appointment
-set PY=C:\Users\657165\Desktop\软件工程\zju1-appointment\backend\.venv\Scripts\python.exe
-
-rem 管理端 4000
-start "Admin-4000" cmd /k ""%PY%" -m uvicorn admin_app:app --reload --app-dir backend --port 4000"
-rem 患者端 API 8000
-start "API-8000" cmd /k ""%PY%" -m uvicorn app:app --reload --app-dir backend --port 8000"
-rem 前端 H5 5000
-start "Frontend-5000" cmd /k ""C:\Users\657165\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\node\bin\node.exe" "C:\Users\657165\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\pnpm\bin\pnpm.mjs" run dev:h5"
+rem start-dev.bat：删掉 --host 0.0.0.0（uvicorn 默认 127.0.0.1）
+rem vite.config.js：删掉 server.host / preview.host 两行
 ```
 
----
+### 13.3 管理端筛选的两个 bug（已修复）
 
-## 7. 数据库表（12 张）
+用浏览器实测管理端 `/admin` 排班查询时发现并修复：
 
-| 表 | 说明 |
-|---|---|
-| `t_campus` | 院区（庆春/总部一期·余杭/之江） |
-| `t_department` | 科室（3 院区 × 14 科室） |
-| `t_doctor` | 医生 |
-| `t_schedule` | 医生排班（含 version 乐观锁） |
-| `t_slot` | 号源明细（0可约/1已占用/2已释放） |
-| `t_patient` | 就诊人 |
-| `t_patient_card` | 就诊卡 |
-| `t_appointment` | 预约记录（0待就诊/1已取消/2已过期/3已冻结） |
-| `t_cancel_record` | 取消记录 |
-| `t_payment` | 支付/退费流水 |
-| `t_notification` | 消息通知 |
-| `t_operation_log` | 操作日志（只追加） |
-| `t_admin` | 管理员账号（认证鉴权新增） |
-| `t_account` | 患者账号（手机号主键，身份证唯一 → 一人一号）**v2 新增** |
-| `t_account_patient` | 账号-就诊人绑定（承载 relation / is_default）**v2 新增** |
+**bug1：院区/科室/医生下拉框只有「全部」一项**
 
-> **v2 数据模型变更（破坏性）**：`t_patient` 已剥离 `account_no` / `relation` / `pwd_hash`，只存自然人（身份证唯一）；账号独立为 `t_account`；关系搬到 `t_account_patient`；`t_patient_card.patient_id` 加唯一约束实现「一人一卡」。
+- 现象：筛选框无法选出院区、科室、医生，只能选状态
+- 根因：`doAdminLogin()` 登录成功后只调 `loadAll()`，没调 `loadCatalog()`；末尾启动逻辑用 `restoreSession().then(() => { if (getToken()) loadCatalog() })` 判断，但登录流程不经过该分支，导致 `CAT` 始终为空
+- 修复：`doAdminLogin()` 与 `restoreSession()` 内部都改为 `await loadCatalog()` 后再 `loadAll()`；删除末尾重复且判断有误的调用
+- 验证：下拉框正确显示 3 院区 / 42 科室 / 42 医生；选院区后科室与医生下拉自动级联过滤
+
+**bug2：列表只显示 200 条，与统计的 504 条不符**
+
+- 现象：统计卡片显示「排班总数 504」，列表标题却显示「共 200 条」
+- 根因：后端 `GET /admin/schedules` 的 `limit` 参数默认 200（`Query(200, ge=1, le=1000)`），前端 `loadSchedules()` 未传该参数
+- 修复：`loadSchedules()` 显式 `q.set('limit', '1000')`
+- 验证：列表显示 504 条；院区筛选 168 条；院区+科室 12 条；三个院区 168×3 = 504 与总数一致
+
+> 教训：分页上限类参数在前端必须显式传递，否则「统计总数」与「列表条数」会长期不一致，且不易察觉（界面无报错）。
 
 ---
 
-## 8. API 契约
-
-### 8.1 患者端（8000）
-
-| 方法 | 路径 | 说明 |
-|---|---|---|
-| GET | `/bootstrap` | 一次返回全部 12 表 + currentPatientId |
-| GET | `/health` | 健康检查 + 表计数 |
-| GET | `/campuses` `/departments` `/doctors` | 院区/科室/医生 |
-| GET | `/schedules` `/slots` | 排班/号源查询 |
-| POST | `/appointments` | 预约（乐观锁防超卖，返回待支付单） |
-| POST | `/appointments/{id}/pay` | 支付挂号费（`pay_channel`：1=微信 2=支付宝） |
-| POST | `/appointments/{id}/cancel` | 取消预约（已支付则生成退费流水） |
-| GET/POST/PUT | `/patients` | 就诊人管理 |
-| GET/POST | `/notifications` | 消息通知 |
-| POST | `/reset-demo` | 重置演示数据 |
-
-### 8.2 管理端（4000）
-
-| 方法 | 路径 | 说明 |
-|---|---|---|
-| GET | `/admin` | 排班维护单页（匿名可访问，显示登录框） |
-| POST | `/admin/auth/login` | 管理员登录（放行） |
-| GET | `/admin/auth/me` | 当前管理员信息 |
-| GET | `/admin/catalog` | 院区/科室/医生下拉数据 |
-| GET | `/admin/stats` | 数据概览 |
-| GET | `/admin/schedules` | 排班查询（多条件过滤） |
-| GET | `/admin/schedules/{id}/slots` | 号源明细 |
-| POST | `/admin/schedules/batch` | 批量生成排班（幂等） |
-| PUT | `/admin/schedules/{id}` | 编辑排班 |
-| PATCH | `/admin/schedules/{id}/status` | 停诊/复诊 |
-| DELETE | `/admin/schedules/{id}` | 删除排班（有预约则 409） |
-
-> 除 `/admin` 页面与 `/admin/auth/*` 外，所有 `/admin/*` 接口须带 `Authorization: Bearer <admin token>`。
-
-### 8.3 认证（8000）
-
-| 方法 | 路径 | 说明 |
-|---|---|---|
-| POST | `/auth/register` | 患者注册（手机号+身份证实名，注册即登录） |
-| POST | `/auth/login` | 患者登录（`account_no` + `password`） |
-| GET | `/auth/me` | 当前患者信息 |
-| POST | `/auth/change-password` | 修改密码（需旧密码） |
-| POST | `/auth/reset-password` | 找回密码（手机号 + 身份证双因子） |
-| POST | `/auth/logout` | 退出登录（前端清 token） |
-
-> 除 `/auth/*` 外，患者端所有接口须带 `Authorization: Bearer <patient token>`；token 载荷含 `role`，患者/管理员 token 跨角色访问返回 401。JWT 密钥环境变量 `ZJU1_JWT_SECRET`，TTL 环境变量 `ZJU1_TOKEN_TTL`（默认 7 天）。
-
----
-
-## 9. 关键业务逻辑
-
-### 9.1 预约（号源级乐观锁防超卖）
-
-```sql
--- 号源级：只锁这一个号源，同排班其他号源不受影响
-UPDATE t_slot
-SET slot_status='1', version=version+1, lock_time=?, update_time=?
-WHERE slot_id=? AND slot_status='0' AND version=?;
-
--- 排班汇总：原子自增，不参与并发校验
-UPDATE t_schedule
-SET booked_count=booked_count+1, remain_count=remain_count-1, version=version+1
-WHERE schedule_id=? AND remain_count>0;
-```
-
-两条 UPDATE 影响行数都必须为 1，否则事务回滚，前端提示"号源被抢占"。
-
-另有一层 `BEGIN IMMEDIATE` 写锁串行化 SQLite 写入，共三道防线。
-
-### 9.2 取消预约
-
-状态 0→1，号源回补（booked-1/remain+1/version+1），slot 恢复可约，写取消记录 + 退费流水 + 日志 + 通知。超过就诊日 00:00 不可取消。
-
-### 9.3 管理端批量生成
-
-按 `PB{YYYYMMDD}{doctor_id}{period}` 生成 schedule_id，已存在则跳过（幂等）。每个排班按 `total_count` 生成对应号源，时段按 A/P 各 6 个半小时循环。
-
-### 9.4 停诊/复诊
-
-- 停诊（status='2'）：可约 slot → '2'（已释放），schedule_status='2'。
-- 复诊（status='1'）：slot '2'→'0'，按可约数重算 remain_count 与 schedule_status（0→'3'已满，>0→'1'正常）。
-
----
-
-## 10. 验证记录
-
-| 验证项 | 结果 |
-|---|---|
-| 后端 smoke_test.py | SMOKE TEST PASSED（3院区/42科室/42医生/504排班/3024号源） |
-| build:h5 | 通过，无警告 |
-| 预约→重复拦截→取消回补→重置 | 全链路 HTTP 验证通过 |
-| 管理端批量生成（4排班/16号源，YS0001 12-20~12-21） | created=4 slots=16 skipped=0 ✅ |
-| 管理端重复生成 | created=0 skipped=4（幂等）✅ |
-| 管理端编辑（挂号费 66.5→88.8）/停诊/复诊/删除 | 全部符合预期，数据库恢复初始 504/3024 ✅ |
-| start-dev.bat 端口预检 | 8000/5000 占用时正确输出占用提示并 EXIT=1 ✅ |
-| stop-dev.bat + 4000 端口 | 清理后 4000 端口 free ✅ |
-| 前台显示 + 后台服务启动 | 实测三端口逐个报 `[UP]`、全部 up 后打印地址、`pause` 停留窗口；服务后台运行无窗口 ✅ |
-| 脚本 bug 检查与修复 | 发现 stop 脚本杀不掉 uvicorn --reload 子进程；改为 start 去 --reload + stop 用 /T /F 杀进程树 + 清理孤儿 spawn，实测 start→stop 三端口全部释放 ✅ |
-| Vite 代理同域（模拟生产） | `BASE_URL='/api'` + `vite.config.js` proxy `/api`→8000；实测 `http://localhost:5000/api/bootstrap` 与 `/api/health` 均 HTTP 200（3院区/42科室/512排班）✅ |
-| 鉴权端到端 `auth_e2e.py` | 22 项全 PASS：未登录401/错密码401/正确登录/打码/带token访问/角色隔离/篡改token/改密码旧失效新生效/找回密码/管理端未登录401/管理员登录/带token访问/患者token跨角色401/管理页匿名可访问 ✅ |
-| 鉴权真实 HTTP（Vite代理） | 未登录 `/api/bootstrap`→401、患者登录→200(打码 188****6362)、带token→200、错密码→401、管理端未登录→401、管理员登录→200、带token stats→200、患者token访问管理端→401、管理页匿名→200含登录框、伪造token→401 ✅ |
-| 前端 build:h5（含登录页） | 通过（Compiler 5.37 vue3），登录页/找回密码页正确编译 ✅ |
-| 注册端到端 `register_e2e.py` | 12 项全 PASS：注册成功/返回token/解析生日性别/注册后登录/带token访问/重复手机号409/重复身份证409/非法手机号400 BAD_PHONE/非法身份证400 BAD_ID_CARD/实名落库/密码哈希/自动发卡 ✅ |
-| 注册真实 HTTP（Vite代理） | 注册200并返回打码账号、注册后可直接登录、注册token访问 `/bootstrap` 200、重复手机号409、非法手机号400 ✅ |
-| 数据隔离 `isolation_e2e.py` | 22 项全 PASS：A/B 账号各自只看到自己的就诊人、跨账号读改就诊人 403、伪造 account_no 忽略、跨账号挂号/取消/查详情 403、看不到他人预约与消息 ✅ |
-| **v2 模型端到端 `v2_e2e.py`** | **37 项全 PASS**：账号/绑定/一人一卡、卡号格式、家属注册继承同人同卡、身份证一人一号、重复手机号/身份证 409、新增复用卡、DB 层拒第二本人、跨账号 403、找回密码 ✅ |
-| **v2 迁移 `migrate_v2.py`** | 旧库 2 患者/2 卡 → 新模型：1 账号 / 2 自然人 / 2 绑定 / 2 卡，外键检查无异常 ✅ |
-| **smoke_test（v2 重写）** | PASS：种子计数、t_patient 无账号列、一人一卡唯一约束、乐观锁预约、重复/旧版本拦截、取消回补 ✅ |
-| **破坏性更新后两端 bug 排查 `bugcheck_v2.py`** | **28 项全 PASS**：预约全链路（创建/列表/详情/取消）、就诊人增改与默认切换、消息已读、管理端 catalog/stats/排班 ✅ |
-| 全库外键完整性 | 无悬空外键、`PRAGMA foreign_key_check` 无异常 ✅ |
-| **种子数据一致性（三表对齐）** | 720 个预占号源 ↔ 720 条预约单 ↔ 720 条支付流水，`booked_count` 与预约表 100% 吻合，`slot.appointment_id` 无空值 ✅ |
-| **支付流程 `payment_e2e.py`** | **23 项全 PASS**：预约后待支付、待支付无流水、微信/支付宝支付成功、重复支付 409、非法渠道 400、已支付取消退费且渠道沿用、待支付取消不退费 ✅ |
-| **超时释放 `expire_e2e.py`** | **22 项全 PASS**：纯函数判定、惰性清理单排班、全局兜底、未超时不误杀、抢号惰性释放后被他人抢到；后台任务实测释放成功 ✅ |
-| **并发抢号 `concurrency_pure_test.py`** | **PASS**：20 个不同就诊人并发抢同一号源 → 1 成功 19 个 `SLOT_TAKEN`，号源仅 1 条有效预约（**无超卖**）✅ |
-| **并发不同号源 `concurrency_multislot_test.py`** | **PASS**：5 人同时抢同排班 5 个不同号源 → **5/5 全成功**（号源级乐观锁无误伤）✅ |
-| **支付超时 `pay_timeout_e2e.py`** | **10 项全 PASS**：超时支付返回 `PAY_TIMEOUT` 且不生成流水、14 分钟边界内可支付、就诊日已过返回 `TIMEOUT` ✅ |
-| **倒计时逻辑 `countdown_logic_test.py`** | **8 项全 PASS**：14:59 / 09:59 / 剩 30 秒 / 超时 1 秒 expired / 已支付不算超时 / 后端作废视为超时 / 非法时间不崩溃 ✅ |
-| 隔离真实 HTTP 复核 | 演示账号登录后 `/bootstrap` 与 `/patients` 只返回本账号 2 名就诊人（本人+家属），预约/消息/流水 0 条他人数据 ✅ |
-
----
-
-## 11. 已知问题 / 注意事项
-
-1. **沙箱环境端口清理**：DSH 沙箱内部分进程受隔离保护，`taskkill` 可能报"进程未找到"但端口仍 LISTENING；用户桌面双击 bat 无此问题。
-2. **前端 API 走 Vite 代理（模拟生产同域）**：`src/utils/api.js` 中 `BASE_URL='/api'`，`vite.config.js` 把 `/api/**` 转发到后端 8000 并去掉 `/api` 前缀；浏览器只见同源请求，CORS 不发生。仅 dev/preview 生效；若纯静态部署（无 Vite）需改回绝对地址或用真实反代。
-3. **JWT 密钥与密码**：默认密钥 `zju1-appointment-demo-secret-change-me`、演示密码写在 `seed.py`，仅用于本地演示；真实部署须改 `ZJU1_JWT_SECRET` 环境变量并重置密码。
-4. **管理端与患者端共用 DB**：两进程同时写依赖 SQLite WAL + `BEGIN IMMEDIATE`，已验证串行化正常。
-5. **签到就诊流程**：用户明确不做，未纳入范围。
-6. **测试依赖**：`auth_e2e.py` 用 `fastapi.testclient`，需要 `httpx`（已装入 venv，见 `requirements-dev.txt`）。
-
----
-
-## 12. 待办与优先级
+## 14. 待办与优先级
 
 | 优先级 | 事项 | 状态 |
 |---|---|---|
-| P0 | 前后端数据连通 | ✅ 完成 |
-| P0 | 后台管理端（排班维护，4000） | ✅ 完成 |
-| P0 | 结构化交接文档 | ✅ 完成 |
-| P1 | 登录鉴权（JWT） | ✅ 完成 |
-| P1 | 患者自助注册 | ✅ 完成 |
-| P1 | 多账号数据隔离（就诊人/预约/消息归属校验） | ✅ 完成 |
-| P0 | 数据模型 v2（账号/绑定/一人一卡 + 迁移） | ✅ 完成 |
-| P1 | 患者端微信小程序适配（`dev:mp-weixin`） | 未做 |
-| P2 | 部署文档（Nginx 反向代理 + systemd） | 未做 |
+| P0 | 前后端数据连通 | ✅ |
+| P0 | 后台管理端（排班维护） | ✅ |
+| P0 | 数据模型 v2（账号/绑定/一人一卡 + 迁移） | ✅ |
+| P0 | 真实支付流程（微信 / 支付宝） | ✅ |
+| P0 | 支付超时自动释放（惰性 + 兜底） | ✅ |
+| P0 | 号源级并发控制 | ✅ |
+| P1 | 认证鉴权（JWT 双角色） | ✅ |
+| P1 | 患者自助注册 | ✅ |
+| P1 | 多账号数据隔离 | ✅ |
+| P1 | 支付/详情页倒计时 | ✅ |
+| P2 | 患者端微信小程序适配（`dev:mp-weixin`） | 未做 |
+| P2 | 部署文档（Nginx + systemd） | 未做 |
 | P2 | pytest 单元测试扩充 | 未做 |
+| P3 | 排班批量生成后的自动清理（过期排班归档） | 未做 |
 
 ---
 
-## 13. 变更记录
+## 15. 变更记录
 
 | 日期 | 变更 |
 |---|---|
 | 2026-12-02 | 初始版本：前端原型识别 + FastAPI/SQLite 后端骨架 + venv |
-| 2026-12-02 | 前后端数据连通完成（bootstrap 聚合 + api.js + store async） |
+| 2026-12-02 | 前后端数据连通（bootstrap 聚合 + api.js + store async） |
 | 2026-12-02 | 后台管理端完成（admin_app.py + admin/index.html，端口 4000） |
-| 2026-12-02 | 一键脚本纳入 4000 端口 + 本交接文档 |
-| 2026-12-02 | 认证鉴权完成（零依赖 JWT + PBKDF2、患者/管理员双角色、登录页/找回密码、token 拦截、22 项端到端验证） |
-| 2026-12-02 | 患者自助注册完成（/auth/register、身份证 GB11643 校验、注册即登录、自动发就诊卡、12 项端到端验证） |
-| 2026-12-02 | 修复多账号数据串显：/bootstrap 与 patients/appointments/messages 全部按账号归属过滤，新增 22 项隔离验证 |
-| 2026-12-02 | **数据模型 v2（破坏性）**：拆出 t_account / t_account_patient，t_patient 只存自然人，一人一卡，卡号规则化；迁移脚本 + 37 项端到端验证 |
-| 2026-12-02 | **修复 v2 遗留缺陷**：外键悬空（rename 致引用表指向旧表）、/appointments 误取 s.slot_time 报 500、models.py 旧模型冲突、update_patient 写 relation；新增 bugcheck_v2.py 28 项两端排查 |
-| 2026-12-02 | **修复种子数据一致性**：预占号源同步生成 720 预约单 + 720 支付流水 + 4 名虚拟患者，三表对齐；管理端有效预约 0 → 720 |
-| 2026-12-02 | **新增真实支付流程**：预约转待支付 → 支付页选微信/支付宝 → 支付成功才写流水；超时未支付自动释放号源；23 项支付端到端验证 |
-| 2026-12-02 | **实现超时释放双机制**：惰性校验（/slots 与抢号时）+ 后台 60 秒兜底循环；修复原函数无调用方的死代码问题，22 项验证 |
-| 2026-12-02 | **乐观锁下沉到号源级**：`t_slot` 加 version，修复同排班不同号源互相踩踏（5 连发从 1/5 → 5/5），并发压测验证无超卖 |
-| 2026-12-03 | **支付超时双校验 + 页面刷新**：`pay_appointment` 增加 15 分钟校验（`PAY_TIMEOUT`）、支付页倒计时与超时弹层、三个关键页面接 `onShow` 静默刷新；修复测试硬编码日期问题 |
+| 2026-12-02 | 一键脚本纳入 4000 端口 + 交接文档建立 |
+| 2026-12-02 | 认证鉴权（零依赖 JWT + PBKDF2、双角色、登录/找回密码、22 项验证） |
+| 2026-12-02 | 患者自助注册（身份证 GB11643 校验、注册即登录、自动发卡、12 项验证） |
+| 2026-12-02 | 修复多账号数据串显（/bootstrap 与各接口按账号过滤，22 项隔离验证） |
+| 2026-12-02 | **数据模型 v2（破坏性）**：拆出 t_account / t_account_patient，一人一卡，卡号规则化 |
+| 2026-12-02 | 修复 v2 遗留缺陷（外键悬空、/appointments 误取 s.slot_time、旧模型冲突） |
+| 2026-12-02 | 修复种子数据一致性（预占号源同步生成 720 预约 + 720 流水 + 4 虚拟患者） |
+| 2026-12-02 | 新增真实支付流程（预约转待支付 → 微信/支付宝 → 支付成功才写流水） |
+| 2026-12-02 | 实现超时释放双机制（惰性校验 + 后台 60 秒兜底） |
+| 2026-12-02 | 乐观锁下沉到号源级（同排班不同号源并发从 1/5 → 5/5） |
+| 2026-12-02 | Vite 代理同域（`BASE_URL=/api`，无 CORS） |
+| 2026-12-03 | 支付超时双校验 + 三页面 onShow 刷新 + 详情页倒计时 |
+| 2026-12-14 | **文档 v3.0 重写**：修正路径（zju1-appointment → BookSlot）、表数量（12→15）、补充快速上手与踩坑清单；重建过期演示库 |
+| 2026-12-14 | **修复管理端筛选两个 bug**：下拉框未加载院区/科室/医生（登录后未调 loadCatalog）、列表被后端 limit=200 截断（前端未传 limit）；浏览器实测验证 |
+| 2026-12-14 | **三端口改监听 `0.0.0.0`**：后端 uvicorn 加 `--host 0.0.0.0`，Vite 加 `server.host`/`preview.host`；局域网 IP 实测四入口全 200，15 项业务链路验证通过；补充 13.2 安全影响说明 |
 
 ---
 
-**一句话交接**：双击 `start-dev.bat` 启动三端，管理端在 `http://127.0.0.1:4000/admin` 维护排班，患者端在 `http://localhost:5000/` 预约，所有数据落地 `backend/hospital.db`。
+**一句话交接**：双击 `start-dev.bat` 启动三端（均监听 `0.0.0.0`，局域网可访问）；患者端 `localhost:5000` 或 `http://<本机IP>:5000`（`18800006362`/`123456`）预约并支付，管理端 `127.0.0.1:4000/admin`（`admin`/`admin123`）维护排班，数据落 `backend/hospital.db`。**若页面显示"未排班"，先重建种子库（种子只覆盖未来 14 天）。**

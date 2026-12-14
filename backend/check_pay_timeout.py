@@ -1,11 +1,12 @@
-"""验证：预约单超时后，支付接口返回什么，前端能否感知。"""
+﻿"""验证：预约单超时后，支付接口返回什么，前端能否感知。"""
 import json
+import os
 import sys
 import urllib.error
 import urllib.request
 from datetime import datetime, timedelta
 
-BACKEND = r"C:\Users\657165\Desktop\软件工程\zju1-appointment\backend"
+BACKEND = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, BACKEND)
 
 BASE = "http://localhost:5000/api"

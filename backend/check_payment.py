@@ -1,4 +1,4 @@
-"""检查预约后的支付状态：pay_status 与 t_payment 流水是否一致。"""
+﻿"""检查预约后的支付状态：pay_status 与 t_payment 流水是否一致。"""
 import json
 import urllib.error
 import urllib.request
@@ -43,7 +43,7 @@ print("  pay_status=3      -> 无需支付")
 print()
 print("=== 该预约是否生成支付流水？ ===")
 import sys
-sys.path.insert(0, r"C:\Users\657165\Desktop\软件工程\zju1-appointment\backend")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from database import connect
 c = connect()
 rows = c.execute(
@@ -59,7 +59,7 @@ else:
 print()
 print("=== 前端有没有支付页面？ ===")
 import os
-pages = os.path.join(r"C:\Users\657165\Desktop\软件工程\zju1-appointment\src", "pages")
+pages = os.path.join(os.path.dirname(BACKEND), "src", "pages")
 names = sorted(d for d in os.listdir(pages) if os.path.isdir(os.path.join(pages, d)))
 print("  页面列表:", ", ".join(names))
 print("  含 pay/payment 关键字的页面:", [n for n in names if "pay" in n.lower()] or "无")

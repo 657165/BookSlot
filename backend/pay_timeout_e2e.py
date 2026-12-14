@@ -1,4 +1,4 @@
-"""验证支付超时与页面刷新相关的后端行为。
+﻿"""验证支付超时与页面刷新相关的后端行为。
 
 覆盖：
 1. 超时未支付 → 支付返回 PAY_TIMEOUT（而非笼统的 TIMEOUT/STATUS）
@@ -7,12 +7,13 @@
 4. 就诊日已过 → TIMEOUT
 """
 import json
+import os
 import sys
 import urllib.error
 import urllib.request
 from datetime import datetime, timedelta
 
-BACKEND = r"C:\Users\657165\Desktop\软件工程\zju1-appointment\backend"
+BACKEND = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, BACKEND)
 
 BASE = "http://localhost:5000/api"

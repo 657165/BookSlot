@@ -263,6 +263,9 @@ async function doAdminLogin() {
     $('admin-name').textContent = res.real_name || res.username;
     hideLogin();
     toast('欢迎回来，' + (res.real_name || res.username));
+    // 登录成功后必须先加载下拉目录，再拉业务数据；
+    // 否则院区/科室/医生筛选框只有「全部」一项，无法筛选。
+    await loadCatalog();
     loadAll();
   } catch (e) {
     if (e.message !== 'UNAUTHORIZED') toast(e.message || '登录失败', true);
@@ -281,6 +284,8 @@ async function restoreSession() {
     const me = await api('/admin/auth/me');
     $('admin-name').textContent = me.real_name || me.username;
     hideLogin();
+    // 会话有效时同样先加载下拉目录，保证筛选框有选项
+    await loadCatalog();
     loadAll();
   } catch (e) {
     if (e.message !== 'UNAUTHORIZED') showLogin('会话校验失败，请重新登录');
@@ -331,6 +336,9 @@ async function loadSchedules() {
    ['schedule_status','f-status'],['date_from','f-from'],['date_to','f-to']].forEach(([k, id]) => {
     if ($(id).value) q.set(k, $(id).value);
   });
+  // 后端默认 limit=200，会截断结果（504 条排班只显示 200 条）。
+  // 显式传上限，保证列表与统计一致。
+  q.set('limit', '1000');
   CURRENT = await api('/admin/schedules?' + q.toString());
   $('list-count').textContent = `共 ${CURRENT.length} 条`;
   if (!CURRENT.length) {
@@ -455,10 +463,8 @@ document.querySelectorAll('.mask').forEach(m => m.addEventListener('click', e =>
   if (e.key === 'Enter') doAdminLogin();
 }));
 
-// 启动：先校验会话，成功后才加载目录与业务数据。
-restoreSession().then(ok => {
-  if (getToken()) loadCatalog().catch(e => toast('目录加载失败：' + e.message, true));
-});
+// 启动：先校验会话；restoreSession 内部已负责加载目录与业务数据，此处不再重复调用。
+restoreSession();
 </script>
 </body>
 </html>
