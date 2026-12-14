@@ -828,6 +828,37 @@ rem vite.config.js：删掉 server.host / preview.host 两行
 
 > 教训：`.bat` 里不要写中文。需要中文界面时，用 `chcp 65001` + 文件存为 **带 BOM 的 UTF-8**，且要实测；最保险还是纯英文。
 
+### 13.7 Vite 崩溃：EBUSY 监听原子写临时目录（已修复）
+
+> 现象：三端启动一切正常，跑一段时间后**前端 5000 突然消失**，`logs/frontend.err.log` 里是：
+
+```
+Error: EBUSY: resource busy or locked, watch '...\BookSlot\.HANDOFF.md.25824.3e8dddcb-....tmpdir\HANDOFF.md.tmp'
+    at FSWatcher.<computed> (node:internal/fs/watchers:321:19)
+```
+
+**根因**：编辑器/Agent 保存文件时走**原子写** —— 先在项目根建 `<文件名>.<pid>.<uuid>.tmpdir/` 临时目录写副本，再 rename 覆盖目标。Vite（chokidar）把这个临时目录也纳入 watch，当目录被删或文件句柄仍被占用时，`FSWatcher` 抛 `EBUSY`，**整个 dev server 进程直接退出**（不是单个页面报错，是端口消失）。
+
+**修复**：`vite.config.js` 增加 `server.watch.ignored`，把临时目录、纯文档、后端目录、日志、构建产物全部排除出监听范围：
+
+```js
+const watchIgnored = [
+  '**/.*.tmpdir/**',   // 原子写临时目录（崩溃根因）
+  '**/.*.tmp/**',
+  '**/*.tmp',
+  '**/logs/**',
+  '**/backend/**',     // 后端不归 Vite 热更，且 .venv 内文件极多
+  '**/dist/**',
+  '**/unpackage/**',
+  '**/*.md'            // 交接文档频繁改动，与前端构建无关
+]
+// server: { ..., watch: { ignored: watchIgnored } }
+```
+
+**验证**：手动在项目根建 `.HANDOFF.md.<pid>.<uuid>.tmpdir/HANDOFF.md.tmp` 再删除（完全复刻原崩溃场景），修复后 vite 进程存活、`http://127.0.0.1:5000/` 仍 200，`frontend.err.log` 为空。
+
+> 教训：**dev server 的 watch 范围要给「非源码」画清边界**。文件监听器把工具链的临时文件当源码盯，任何一次编辑器保存都可能变成整个服务的停机事故，而且日志只在 `err.log` 尾部，极易被当成"电脑卡了"。
+
 ---
 
 ## 14. 待办与优先级
@@ -875,6 +906,7 @@ rem vite.config.js：删掉 server.host / preview.host 两行
 | 2026-12-14 | **修复管理端筛选两个 bug**：下拉框未加载院区/科室/医生（登录后未调 loadCatalog）、列表被后端 limit=200 截断（前端未传 limit）；浏览器实测验证 |
 | 2026-12-14 | **三端口改监听 `0.0.0.0`**：后端 uvicorn 加 `--host 0.0.0.0`，Vite 加 `server.host`/`preview.host`；局域网 IP 实测四入口全 200，15 项业务链路验证通过；补充 13.2 安全影响说明 |
 | 2026-12-14 | **文档 v3.1：去绝对路径 + 补充新特性**：清除文档与脚本中全部绝对路径；App 端服务器地址改为运行时配置（登录页填写）；新增 pnpm 配置要点、测试脚本清单、环境验证记录 |
+| 2026-12-14 | **修复 Vite EBUSY 崩溃**：`vite.config.js` 增加 `server.watch.ignored`，排除原子写临时目录 `.xxx.tmpdir/`、`*.md`、`backend/`、`logs/`、`dist/`；复刻崩溃场景实测通过，前端 5000 恢复稳定（详见 13.7） |
 
 ---
 
