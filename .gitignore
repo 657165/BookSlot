@@ -10,3 +10,17 @@ dist/
 *.db
 *.db-shm
 *.db-wal
+
+# 数据库备份/迁移快照（*.db 匹配不到这些后缀，需单独列出）
+*.db.bak-*
+*.db.bak
+*.db.premigrate-*
+*.db.prefix-*
+*.db.before-rebuild-*
+*.db.pre-seedfix-*
+*.db.before-*
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/

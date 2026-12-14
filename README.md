@@ -8,10 +8,15 @@
 
 ## 快速开始
 
+**前置依赖**（需已安装并加入 PATH）：Node.js 18+、pnpm 10+、Python 3.10+。项目不使用绝对路径，换机器无需改配置。
+
+进入仓库根目录后：
+
 ```bat
-cd /d "C:\Users\657165\Desktop\软件工程\BookSlot"
 start-dev.bat
 ```
+
+首次运行会自动 `pnpm install`、创建 `backend\.venv` 并安装后端依赖，然后拉起三端。
 
 | 端 | 地址 | 演示账号 |
 |---|---|---|
@@ -174,20 +179,20 @@ BookSlot/
 
 ## 手动运行
 
+在**仓库根目录**执行：
+
 ```powershell
-$ROOT = "C:\Users\657165\Desktop\软件工程\BookSlot"
+$ROOT = (Get-Location).Path
 $PY   = "$ROOT\backend\.venv\Scripts\python.exe"
-$NODE = "C:\Users\657165\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\node\bin\node.exe"
-$PNPM = "C:\Users\657165\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\pnpm\bin\pnpm.mjs"
 
 # 后端（管理员端 4000 / 患者端 8000）
-Start-Process -FilePath $PY -ArgumentList "-m","uvicorn","admin_app:app","--port","4000" -WorkingDirectory "$ROOT\backend"
-Start-Process -FilePath $PY -ArgumentList "-m","uvicorn","app:app","--port","8000" -WorkingDirectory "$ROOT\backend"
+Start-Process -FilePath $PY -ArgumentList "-m","uvicorn","admin_app:app","--host","0.0.0.0","--port","4000" -WorkingDirectory "$ROOT\backend"
+Start-Process -FilePath $PY -ArgumentList "-m","uvicorn","app:app","--host","0.0.0.0","--port","8000" -WorkingDirectory "$ROOT\backend"
 
 # 前端 5000
-cd $ROOT
-& $NODE $PNPM run dev:h5
-& $NODE $PNPM run build:h5   # 产出 dist/build/h5/
+pnpm run dev:h5
+pnpm run build:h5   # 产出 dist/build/h5/
+pnpm run build:app  # 产出 dist/build/app（离线打包用）
 ```
 
 > 前端构建**必须在项目目录执行**，在父目录会报 `ERR_PNPM_NO_IMPORTER_MANIFEST_FOUND`。
@@ -199,7 +204,7 @@ cd $ROOT
 种子只生成未来 14 天排班，久置后会全部过期（页面显示"未排班"）：
 
 ```powershell
-cd "C:\Users\657165\Desktop\软件工程\BookSlot\backend"
+cd backend
 & ".\.venv\Scripts\python.exe" -c "import sys; sys.path.insert(0,'.'); from database import init_db; from seed import seed_database; init_db(force=True); print(seed_database(reset=True))"
 ```
 

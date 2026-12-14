@@ -1,6 +1,12 @@
-onlyBuiltDependencies:
-  - esbuild
-  - core-js
-  - core-js-pure
+packages:
+  - '.'
+
+# pnpm 10+ 默认禁止依赖执行 postinstall 脚本，需显式批准。
+# 注意：pnpm 11 已不再读取 package.json 的 "pnpm" 字段，必须写在此文件。
+# 键名是 allowBuilds（旧文档里的 onlyBuiltDependencies 在 11 版不再生效）。
+allowBuilds:
+  core-js: true
+  core-js-pure: true
+  esbuild: true
 
 verifyDepsBeforeRun: false

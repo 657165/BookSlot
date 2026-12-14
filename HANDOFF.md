@@ -1,18 +1,37 @@
-﻿# BookSlot — 浙大一院预约挂号系统 · 结构化交接文档
+# BookSlot — 浙大一院预约挂号系统 · 结构化交接文档
 
-> 版本: 3.0
+> 版本: 3.1
 > 更新: 2026-12-14
-> 工作区: `C:\Users\657165\Desktop\软件工程\BookSlot`
+> 项目根目录：本仓库根（下文用 `<repo>` 表示，脚本内一律用 `%~dp0` 相对定位）
 > 项目性质: uni-app Vue3 患者端 + FastAPI/SQLite 后端 + 独立后台管理端（课程作业级可运行原型）
 
 ---
 
 ## 0. 快速上手（3 分钟）
 
+### 前置依赖（需已安装并加入 PATH）
+
+| 依赖 | 版本要求 | 安装方式 |
+|---|---|---|
+| Node.js | 18+ | https://nodejs.org/ |
+| pnpm | 10+ | `npm i -g pnpm` |
+| Python | 3.10+ | https://www.python.org/ |
+
+> 项目**不使用任何绝对路径**，三个依赖全部走系统 PATH，换机器无需改配置。
+
+### 启动
+
+进入仓库根目录后执行：
+
 ```bat
-cd /d "C:\Users\657165\Desktop\软件工程\BookSlot"
 start-dev.bat
 ```
+
+**首次运行会自动完成初始化**（无需手动操作）：
+
+1. 检测 `node_modules`，缺失则 `pnpm install`
+2. 检测 `backend\.venv`，缺失则 `python -m venv` + `pip install -r requirements.txt`
+3. 启动三端并逐端口检测
 
 | 端 | 地址 | 演示账号 |
 |---|---|---|
@@ -103,6 +122,34 @@ cd backend
 2. `t_slot.version` 号源级乐观锁：同号源严格串行，不同号源互不影响
 3. 条件更新 `WHERE slot_status='0'`：即使版本判断被绕过也不会重复占用
 
+### 2.1 运行时依赖（全部走系统 PATH）
+
+| 依赖 | 版本 | 用途 |
+|---|---|---|
+| Node.js | 18+ | Vite / uni-app 构建 |
+| pnpm | 10+ | 前端依赖管理 |
+| Python | 3.10+ | FastAPI 后端 |
+
+**不写任何绝对路径**：脚本用 `%~dp0`、Python 测试用 `__file__` 定位自身。
+
+### 2.2 pnpm 配置要点
+
+`pnpm-workspace.yaml` 是当前生效的配置载体：
+
+```yaml
+packages:
+  - '.'
+
+allowBuilds:          # pnpm 11 的有效键名（onlyBuiltDependencies 已失效）
+  core-js: true
+  core-js-pure: true
+  esbuild: true
+
+verifyDepsBeforeRun: false
+```
+
+> `package.json` 里的 `pnpm` 字段在 pnpm 11 下**完全不读**，配置必须写在 `pnpm-workspace.yaml`。详见 13.4。
+
 ---
 
 ## 3. 目录结构
@@ -157,22 +204,33 @@ BookSlot/
 │   │   └── bootstrap.py          ← 按账号聚合全量数据
 │   ├── migrate_v2.py             ← 旧模型 → v2 迁移（破坏性，自动备份）
 │   ├── fix_fk.py                 ← 悬空外键修复工具
+│   ├── 测试脚本（均用 __file__ 相对定位）：smoke_test / v2_e2e / bugcheck_v2 /
+│   │   payment_e2e / pay_timeout_e2e / expire_e2e / countdown_logic_test /
+│   │   concurrency_pure_test / concurrency_multislot_test / docsync_smoke / auth_selftest
 │   ├── requirements.txt / requirements-dev.txt
-│   ├── .venv/                    ← Python 虚拟环境
-│   └── hospital.db               ← SQLite 数据库（运行时生成）
-└── dist/build/h5/                ← 已构建 H5 产物
+│   ├── .venv/                    ← Python 虚拟环境（首次运行自动创建，已 gitignore）
+│   └── hospital.db               ← SQLite 数据库（运行时生成，已 gitignore）
+├── dist/build/h5/                ← 已构建 H5 产物
+├── dist/build/app/               ← 已构建 App 资源（离线打包用）
+├── pnpm-workspace.yaml           ← workspace + allowBuilds（批准 pnpm 构建脚本）
+└── logs/                         ← 运行时日志（已 gitignore）
 ```
 
 ---
 
-## 4. 环境常量
+## 4. 运行时路径（全部相对，无绝对路径）
 
-| 项 | 路径 |
-|---|---|
-| Node | `C:\Users\657165\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\node\bin\node.exe` |
-| PNPM | `C:\Users\657165\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\pnpm\bin\pnpm.mjs` |
-| Python venv | `C:\Users\657165\Desktop\软件工程\BookSlot\backend\.venv\Scripts\python.exe` |
-| 数据库 | `C:\Users\657165\Desktop\软件工程\BookSlot\backend\hospital.db` |
+| 项 | 位置 | 说明 |
+|---|---|---|
+| Node | 系统 PATH 中的 `node` | 由 `where node` 校验 |
+| pnpm | 系统 PATH 中的 `pnpm` | 由 `where pnpm` 校验 |
+| Python | 系统 PATH 中的 `python` | 由 `where python` 校验，3.10+ |
+| Python venv | `backend\.venv\` | 首次运行自动创建，已被 `.gitignore` 排除 |
+| 数据库 | `backend\hospital.db` | 首次启动自动建库 + 写种子 |
+| 日志 | `logs\` | 已被 `.gitignore` 排除 |
+| 脚本根定位 | `%~dp0` | `start-dev.bat` / `stop-dev.bat` 均以此定位，可放任意目录 |
+
+> **不要写绝对路径。** 所有脚本与 Python 测试均用 `%~dp0` 或 `os.path.dirname(__file__)` 定位自身，克隆到任何位置都能直接跑。
 
 **环境变量**
 
@@ -525,8 +583,21 @@ api.js request() 自动加 Authorization: Bearer
 | `concurrency_pure_test.py` | 20 人抢同一号源 → 无超卖 | PASS |
 | `concurrency_multislot_test.py` | 5 人抢不同号源 → 5/5 成功 | PASS |
 | `auth_selftest.py` | JWT/密码哈希自检 | PASS |
+| `docsync_smoke.py` | 全链路冒烟（登录→预约→支付→取消→管理端） | 20 项 PASS |
 
 > 注意：`payment_e2e.py` 等依赖 `httpx`（`requirements-dev.txt`），部分用 `fastapi.testclient`。
+> 所有测试脚本已改为 `os.path.dirname(os.path.abspath(__file__))` 定位自身，**可在任意目录运行**。
+
+### 11.1.1 环境与构建验证（2026-12-14）
+
+| 验证项 | 结果 |
+|---|---|
+| `pnpm install` 全新安装 | `Done in 56.7s`，`EXIT=0`，无 `ERR_PNPM_IGNORED_BUILDS` |
+| `pnpm run build:h5` | `DONE Build complete.` |
+| `uni build -p app` | `DONE Build complete.`，产物 0.95 MB |
+| `start-dev.bat` 全流程 | 环境检查通过 → 三端口 `[UP]` → 接口全 200 |
+| `4000/admin` / `8000/health` / `5000/` | HTTP 200 / 200 / 200 |
+| App 产物内容 | appid `__UNI__A383877`、无硬编码 IP、服务器地址运行时配置 |
 
 ### 11.2 关键实测数据
 
@@ -576,25 +647,29 @@ All 3 ports are up.
 
 ### 12.2 手动启动
 
+在**仓库根目录**执行（`$ROOT` 自动取当前目录，无需改路径）：
+
 ```powershell
-$ROOT = "C:\Users\657165\Desktop\软件工程\BookSlot"
+$ROOT = (Get-Location).Path          # 在仓库根目录运行即可
 $PY   = "$ROOT\backend\.venv\Scripts\python.exe"
-$NODE = "C:\Users\657165\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\node\bin\node.exe"
-$PNPM = "C:\Users\657165\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\pnpm\bin\pnpm.mjs"
 
 # 管理端 4000
-Start-Process -FilePath $PY -ArgumentList "-m","uvicorn","admin_app:app","--port","4000" -WorkingDirectory "$ROOT\backend"
+Start-Process -FilePath $PY -ArgumentList "-m","uvicorn","admin_app:app","--host","0.0.0.0","--port","4000" -WorkingDirectory "$ROOT\backend"
 # 患者端 8000
-Start-Process -FilePath $PY -ArgumentList "-m","uvicorn","app:app","--port","8000" -WorkingDirectory "$ROOT\backend"
+Start-Process -FilePath $PY -ArgumentList "-m","uvicorn","app:app","--host","0.0.0.0","--port","8000" -WorkingDirectory "$ROOT\backend"
 # 前端 5000
-Start-Process -FilePath $NODE -ArgumentList $PNPM,"run","dev:h5" -WorkingDirectory $ROOT
+Start-Process -FilePath "node" -ArgumentList "$ROOT\node_modules\@dcloudio\vite-plugin-uni\bin\uni.js","-p","h5" -WorkingDirectory $ROOT
 ```
+
+> `node` / `pnpm` 直接用系统 PATH 中的命令，不要写安装路径。
 
 ### 12.3 前端构建
 
+在仓库根目录执行：
+
 ```powershell
-cd "C:\Users\657165\Desktop\软件工程\BookSlot"
-& $NODE $PNPM run build:h5      # 产出 dist/build/h5/
+pnpm run build:h5      # 产出 dist/build/h5/
+pnpm run build:app     # 产出 dist/build/app（离线打包用）
 ```
 
 > **必须在项目目录执行**，在父目录会报 `ERR_PNPM_NO_IMPORTER_MANIFEST_FOUND`。
@@ -612,6 +687,20 @@ cd "C:\Users\657165\Desktop\软件工程\BookSlot"
 7. **种子只生成未来 14 天排班**：库放超过 14 天后所有排班过期，需重新执行 `init_db(force=True)` + `seed_database()`。**这是最容易踩的坑**——页面显示"该时段未排班"通常就是这个原因。
 8. **测试脚本有过日期硬编码教训**：曾用固定日期导致跨午夜必然失败，现已改为动态取「就诊日晚于今天」的排班，并从测试患者已有预约中排除，避免互相污染。新增测试请遵循此模式。
 9. **签到就诊 / 候诊叫号**：用户明确不做，未纳入范围。
+10. **App 端服务器地址不再硬编码**：`src/utils/api.js` 的 App 分支不再写死 IP，改为登录页填写并存入 `uni` storage（key `bookslot-server`），未填时提示「请先填写服务器地址」。H5 仍走相对 `/api` + Vite 代理，不受影响。
+11. **`.bat` 文件必须纯 ASCII**：Windows `cmd` 默认按 GBK 解析批处理，UTF-8 中文会被截断成乱码命令。详见 13.5。
+
+### 13.6 新设备克隆后的首次运行
+
+仓库已做到**零绝对路径**，但仍需满足前置依赖（Node / pnpm / Python 均在 PATH）。首次双击 `start-dev.bat` 会自动完成 `pnpm install` 与 venv 创建。
+
+**已知待清理项**：`backend/` 下有 7 个历史数据库备份被误提交（`hospital.db.bak-*` / `hospital.db.premigrate-*` 等）。原因是 `.gitignore` 的 `*.db` 匹配不到这些后缀。它们**不影响运行**，可安全删除，或补 `.gitignore` 规则后从索引移除：
+
+```bat
+git rm --cached backend/hospital.db.*
+```
+
+**App（Android）额外注意**：APK 里不预置服务器地址，装好后需在登录页填写运行后端的电脑地址（如 `http://192.168.1.10:5000`），且手机与电脑须在同一局域网、后端保持运行。
 
 ### 13.1 破坏性迁移遗留教训
 
@@ -685,6 +774,60 @@ rem vite.config.js：删掉 server.host / preview.host 两行
 
 > 教训：分页上限类参数在前端必须显式传递，否则「统计总数」与「列表条数」会长期不一致，且不易察觉（界面无报错）。
 
+### 13.4 pnpm 10+ 安装「假失败」（已修复）
+
+> 现象：`pnpm install` 输出 `Progress: resolved 495, reused 0, downloaded 495, added 495, done`，依赖**全部装好了**，但最后抛 `ERR_PNPM_IGNORED_BUILDS` 并且**退出码为 1**，`start-dev.bat` 据此判定安装失败、中断启动。
+
+**根因**：pnpm 10+ 默认禁止依赖执行 `postinstall` 脚本（供应链安全策略）。`core-js` / `esbuild` 这类包带构建脚本，未被批准时会警告 —— 但这个警告状态也会让 pnpm 返回退出码 1。
+
+**修复三处**
+
+1. **`start-dev.bat` 不再看退出码，改查实际产物**
+   ```bat
+   call pnpm install
+   popd
+   rem pnpm 在"安装成功但有未批准构建脚本"时也返回 1，不能当失败
+   if not exist "%ROOT%node_modules\@dcloudio\vite-plugin-uni" ( ... goto :fail )
+   if not exist "%ROOT%node_modules\vue" ( ... goto :fail )
+   ```
+
+2. **`pnpm-workspace.yaml` 批准构建脚本 —— 键名是 `allowBuilds`**
+
+   | 写法 | pnpm 11 结果 |
+   |---|---|
+   | `package.json` 的 `pnpm.onlyBuiltDependencies` | ❌ 完全不读，还会报 WARN |
+   | `pnpm-workspace.yaml` 的 `onlyBuiltDependencies` | ❌ 未生效 |
+   | `pnpm-workspace.yaml` 的 **`allowBuilds`** | ✅ 生效 |
+
+   ```yaml
+   packages:
+     - '.'
+
+   allowBuilds:
+     core-js: true
+     core-js-pure: true
+     esbuild: true
+
+   verifyDepsBeforeRun: false
+   ```
+   `packages: - '.'` 必须保留，否则 pnpm 不把该文件当 workspace 配置读取。
+
+3. **`package.json` 移除无效的 `pnpm` 字段**，消除 WARN 噪音。
+
+**验证**：移除 `node_modules` 后重装 —— `Done in 56.7s using pnpm v11.28.3`，`EXIT=0`，无 `ERR_PNPM_IGNORED_BUILDS`；`build:h5` 通过；`start-dev.bat` 三端口正常拉起。
+
+> 教训：判断命令成功与否时，**优先验证实际产物**，而不是只看退出码。安全策略类警告常与失败共用非零退出码。
+
+### 13.5 start-dev.bat 的中文编码陷阱（已修复）
+
+> 现象：脚本一运行就报 `'nodejs.org' is not recognized`、`'rrorlevel' is not recognized`、`The system cannot find the batch label specified - fail`。
+
+**根因**：`.bat` 文件保存为 **UTF-8 无 BOM**，而 Windows `cmd` 默认按 **GBK** 解析批处理。中文注释/提示的多字节序列被错误截断后，碎片被当成命令执行，连 `goto :fail` 的标签都找不到。
+
+**修复**：脚本全部改为**纯 ASCII**（非 ASCII 字节数 = 0），并加 `chcp 65001`。Windows 批处理里这是最稳的做法。
+
+> 教训：`.bat` 里不要写中文。需要中文界面时，用 `chcp 65001` + 文件存为 **带 BOM 的 UTF-8**，且要实测；最保险还是纯英文。
+
 ---
 
 ## 14. 待办与优先级
@@ -728,9 +871,18 @@ rem vite.config.js：删掉 server.host / preview.host 两行
 | 2026-12-02 | Vite 代理同域（`BASE_URL=/api`，无 CORS） |
 | 2026-12-03 | 支付超时双校验 + 三页面 onShow 刷新 + 详情页倒计时 |
 | 2026-12-14 | **文档 v3.0 重写**：修正路径（zju1-appointment → BookSlot）、表数量（12→15）、补充快速上手与踩坑清单；重建过期演示库 |
+| 2026-12-14 | **修复 pnpm 安装误判与 bat 编码陷阱**：pnpm 10+ 因未批准构建脚本返回退出码 1 被误当失败（改为查产物）；`pnpm-workspace.yaml` 改用 `allowBuilds` 键；`start-dev.bat` 改纯 ASCII 避免 GBK 截断 |
 | 2026-12-14 | **修复管理端筛选两个 bug**：下拉框未加载院区/科室/医生（登录后未调 loadCatalog）、列表被后端 limit=200 截断（前端未传 limit）；浏览器实测验证 |
 | 2026-12-14 | **三端口改监听 `0.0.0.0`**：后端 uvicorn 加 `--host 0.0.0.0`，Vite 加 `server.host`/`preview.host`；局域网 IP 实测四入口全 200，15 项业务链路验证通过；补充 13.2 安全影响说明 |
+| 2026-12-14 | **文档 v3.1：去绝对路径 + 补充新特性**：清除文档与脚本中全部绝对路径；App 端服务器地址改为运行时配置（登录页填写）；新增 pnpm 配置要点、测试脚本清单、环境验证记录 |
 
 ---
 
-**一句话交接**：双击 `start-dev.bat` 启动三端（均监听 `0.0.0.0`，局域网可访问）；患者端 `localhost:5000` 或 `http://<本机IP>:5000`（`18800006362`/`123456`）预约并支付，管理端 `127.0.0.1:4000/admin`（`admin`/`admin123`）维护排班，数据落 `backend/hospital.db`。**若页面显示"未排班"，先重建种子库（种子只覆盖未来 14 天）。**
+**一句话交接**：
+
+1. 装好 Node.js 18+ / pnpm 10+ / Python 3.10+（都在 PATH 里）
+2. 进仓库根目录，双击 `start-dev.bat`（首次会自动 install + 建 venv）
+3. 患者端 `localhost:5000`（`18800006362`/`123456`），管理端 `127.0.0.1:4000/admin`（`admin`/`admin123`）
+
+数据落 `backend/hospital.db`（自动生成）。**若页面显示"未排班"，重建种子库（种子只覆盖未来 14 天）** —— 方法见 0 节或 `POST /reset-demo`。
+APK 装到手机后需在登录页填后端电脑的局域网地址。

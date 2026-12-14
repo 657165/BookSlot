@@ -25,18 +25,24 @@ backend/
 
 ## 安装与启动
 
-```powershell
-cd "C:\Users\657165\Desktop\软件工程\zju1-appointment\backend"
+在 `backend/` 目录下执行（依赖系统 PATH 中的 `python`，需 3.10+）：
 
+```powershell
+cd backend
+```
+
+```powershell
 # 首次创建虚拟环境（已存在可跳过）
-& "C:\Users\657165\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\python\python.exe" -m venv .venv
+python -m venv .venv
 
 # 安装依赖
 & ".\.venv\Scripts\python.exe" -m pip install -r requirements.txt
 
 # 启动服务
-& ".\.venv\Scripts\python.exe" -m uvicorn app:app --reload --port 8000
+& ".\.venv\Scripts\python.exe" -m uvicorn app:app --host 0.0.0.0 --port 8000
 ```
+
+> 通常不需要手动执行以上步骤 —— 仓库根目录的 `start-dev.bat` 会自动完成 venv 创建与依赖安装。
 
 打开 Swagger 文档：<http://127.0.0.1:8000/docs>
 

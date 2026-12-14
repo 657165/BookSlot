@@ -56,12 +56,20 @@ if not exist "%ROOT%node_modules" (
   echo [SETUP] Installing frontend dependencies with pnpm...
   pushd "%ROOT%"
   call pnpm install
-  set "PNPM_EXIT=!errorlevel!"
   popd
-  if not "!PNPM_EXIT!"=="0" (
-    echo   [ERROR] pnpm install failed.
+  rem NOTE: pnpm returns exit code 1 when a successful install has
+  rem unapproved build scripts (ERR_PNPM_IGNORED_BUILDS). That is a warning,
+  rem not a failure, so verify the actual artifacts instead of the exit code.
+  if not exist "%ROOT%node_modules\@dcloudio\vite-plugin-uni" (
+    echo   [ERROR] pnpm install failed - vite-plugin-uni missing.
+    echo   Try running "pnpm install" manually to see details.
     goto :fail
   )
+  if not exist "%ROOT%node_modules\vue" (
+    echo   [ERROR] pnpm install failed - vue missing.
+    goto :fail
+  )
+  echo   [OK] Frontend dependencies installed.
 )
 
 rem ---------- 3. backend virtualenv ----------
