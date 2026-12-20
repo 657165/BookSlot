@@ -7,6 +7,8 @@
 """
 from __future__ import annotations
 
+from datetime import datetime
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
@@ -14,6 +16,7 @@ from account_service import BindError, bind, get_or_create_patient, own_patient_
 from card_service import ensure_card_for_patient
 from database import connect, now_iso, rows_to_dicts, transaction
 from routers.auth import current_user
+from validators import is_valid_phone, parse_id_card
 
 router = APIRouter(prefix="", tags=["患者服务"])
 
@@ -100,11 +103,23 @@ def get_patient(patient_id: str, user: dict = Depends(current_user)):
 
 @router.post("/patients", status_code=201)
 def create_patient(body: PatientCreateIn, user: dict = Depends(current_user)):
-    """新增就诊人：按身份证复用自然人；无卡则发卡；绑定到当前账号。"""
+    """新增就诊人：按身份证复用自然人；无卡则发卡；绑定到当前账号。
+
+    校验口径与注册（/auth/register）一致：姓名非空、手机号 11 位、
+    身份证 15/18 位 + 校验位 + 出生日期，性别与出生日期由身份证推导。
+    """
     account = user["account_no"]
+    name = body.patient_name.strip()
+    phone = body.phone.strip()
     id_no = body.id_card_no.strip().upper()
-    if not body.patient_name.strip():
+    if not name:
         raise HTTPException(400, {"code": "BAD_NAME", "message": "请输入姓名"})
+    if not is_valid_phone(phone):
+        raise HTTPException(400, {"code": "BAD_PHONE", "message": "请输入正确的 11 位手机号"})
+    try:
+        birth, gender = parse_id_card(id_no)
+    except ValueError as e:
+        raise HTTPException(400, {"code": "BAD_ID_CARD", "message": str(e)})
     if body.relation not in ("1", "2", "3"):
         body.relation = "2"
 
@@ -121,9 +136,8 @@ def create_patient(body: PatientCreateIn, user: dict = Depends(current_user)):
                 })
 
             patient, _created = get_or_create_patient(
-                conn, id_card_no=id_no, patient_name=body.patient_name.strip(),
-                phone=body.phone.strip(), gender=body.gender,
-                birth_date=body.birth_date,
+                conn, id_card_no=id_no, patient_name=name,
+                phone=phone, gender=gender, birth_date=birth,
             )
             bind(conn, account_no=account, patient_id=patient["patient_id"],
                  relation=body.relation,
@@ -146,19 +160,39 @@ def create_patient(body: PatientCreateIn, user: dict = Depends(current_user)):
 def edit_patient(patient_id: str, body: PatientUpdateIn, user: dict = Depends(current_user)):
     conn = connect()
     try:
-        _assert_bound(conn, patient_id, user["account_no"])
+        existing = _assert_bound(conn, patient_id, user["account_no"])
         data = body.model_dump(exclude_none=True)
         if not data:
             raise HTTPException(400, {"code": "PARAM", "message": "没有可更新的字段"})
         relation = data.pop("relation", None)
+        if relation is not None and relation not in ("1", "2", "3"):
+            raise HTTPException(400, {"code": "PARAM", "message": "relation 取值非法"})
+        if "patient_name" in data:
+            data["patient_name"] = data["patient_name"].strip()
+            if not data["patient_name"]:
+                raise HTTPException(400, {"code": "BAD_NAME", "message": "请输入姓名"})
+        if "phone" in data:
+            data["phone"] = data["phone"].strip()
+            if not is_valid_phone(data["phone"]):
+                raise HTTPException(400, {"code": "BAD_PHONE", "message": "请输入正确的 11 位手机号"})
+        if "birth_date" in data and data["birth_date"]:
+            try:
+                datetime.strptime(data["birth_date"], "%Y-%m-%d")
+            except ValueError:
+                raise HTTPException(400, {"code": "PARAM", "message": "出生日期格式应为 YYYY-MM-DD"})
+        # 性别 / 出生日期始终以身份证推导为准，忽略手填值（与注册一致）
+        try:
+            birth, gender = parse_id_card(existing["id_card_no"])
+            data["gender"] = gender
+            data["birth_date"] = birth
+        except ValueError:
+            pass
         with transaction(conn):
             if data:
                 sets = ",".join(f"{k}=?" for k in data)
                 conn.execute(f"UPDATE t_patient SET {sets} WHERE patient_id=?",
                              list(data.values()) + [patient_id])
             if relation:
-                if relation not in ("1", "2", "3"):
-                    raise HTTPException(400, {"code": "PARAM", "message": "relation 取值非法"})
                 bind(conn, account_no=user["account_no"], patient_id=patient_id,
                      relation=relation, is_default=(relation == "1"))
         conn2 = connect()

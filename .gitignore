@@ -24,3 +24,6 @@ dist/
 __pycache__/
 *.py[cod]
 .venv/
+
+# 单端口部署用 H5 产物（由 dist/build/h5 复制）
+backend/static_h5/

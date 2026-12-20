@@ -19,7 +19,7 @@
         @tap="read(m)">
         <view class="msg-head">
           <text class="msg-title">{{ m.title }}</text>
-          <text class="msg-time">{{ m.send_time }}</text>
+          <text class="msg-time">{{ fmt(m.send_time) }}</text>
         </view>
         <view class="msg-content">{{ m.content }}</view>
         <view class="msg-foot">
@@ -44,6 +44,7 @@
 <script>
 import { db } from '../../utils/db'
 import store from '../../store'
+import formatDateTime from '../../utils/format'
 
 export default {
   computed: {
@@ -52,6 +53,7 @@ export default {
   },
   methods: {
     typeLabel(t) { return { '01': '预约通知', '02': '取消通知' }[t] || '系统通知' },
+    fmt: formatDateTime,
     async read(m) {
       if (m.read_flag === '0') {
         try { await store.markMessageRead(m.msg_id) } catch (e) { /* 标记失败不影响跳转 */ }

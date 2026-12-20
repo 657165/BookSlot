@@ -63,14 +63,18 @@
       <view class="tips-line"><text class="dot">·</text> 提前 14 天 15:00 开放号源，法定节假日除外。</view>
       <view class="tips-line"><text class="dot">·</text> 如不能按时就诊，请于就诊日前一天 24:00 前取消。</view>
     </view>
+
+    <AppTabbar current="home" />
   </view>
 </template>
 
 <script>
 import { db } from '../../utils/db'
 import store, { resetFlow } from '../../store'
+import AppTabbar from '../../components/AppTabbar.vue'
 
 export default {
+  components: { AppTabbar },
   data() {
     return {
       steps: ['选院区', '选科室', '选医生', '选时段', '确认']
@@ -95,7 +99,7 @@ export default {
 </script>
 
 <style scoped>
-.page { min-height: 100vh; background: #f4f7fa; padding-bottom: 40rpx; }
+.page { min-height: 100vh; background: #f4f7fa; padding-bottom: calc(140rpx + env(safe-area-inset-bottom)); }
 .hero { background: linear-gradient(135deg, #1a6fb5, #2d92d8); padding: 40rpx 32rpx 56rpx; color: #fff; }
 .hero-top { display: flex; align-items: center; }
 .hospital-mark { width: 88rpx; height: 88rpx; border-radius: 20rpx; background: rgba(255,255,255,0.22); border: 2rpx solid rgba(255,255,255,0.55); display: flex; align-items: center; justify-content: center; font-size: 34rpx; font-weight: 700; letter-spacing: 2rpx; }

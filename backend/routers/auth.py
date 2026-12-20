@@ -8,19 +8,17 @@
 """
 from __future__ import annotations
 
-import re
-from datetime import datetime
-
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from account_service import BindError, bind, default_patient_id, get_or_create_patient
 from auth import (
     admin_token, bearer_token, decode_token, hash_password,
-    mask_account, patient_token, verify_password,
+    mask_account, patient_token, token_from_request, verify_password,
 )
 from card_service import ensure_card_for_patient
 from database import connect, now_iso, transaction
+from validators import is_valid_phone, parse_id_card
 
 router = APIRouter(tags=["认证"])
 
@@ -64,45 +62,25 @@ def _unauthorized(detail: str = "未登录或登录已过期") -> HTTPException:
     )
 
 
-def current_user(authorization: str | None = Header(None)) -> dict:
+def current_user(request: Request, authorization: str | None = Header(None)) -> dict:
     """患者端业务接口鉴权依赖：要求 role=patient。"""
-    payload = decode_token(bearer_token(authorization))
+    payload = decode_token(token_from_request(request.headers, request.query_params, authorization))
     if not payload or payload.get("role") != "patient":
         raise _unauthorized()
     return payload
 
 
-def current_admin(authorization: str | None = Header(None)) -> dict:
+def current_admin(request: Request, authorization: str | None = Header(None)) -> dict:
     """管理端业务接口鉴权依赖：要求 role=admin。"""
-    payload = decode_token(bearer_token(authorization))
+    payload = decode_token(token_from_request(request.headers, request.query_params, authorization))
     if not payload or payload.get("role") != "admin":
         raise _unauthorized()
     return payload
 
 
 # ---------------------------------------------------------------- 注册辅助
-def _parse_id_card(id_card_no: str) -> tuple[str, str]:
-    """从身份证号解析出生日期与性别；非法格式抛 ValueError。"""
-    s = id_card_no.strip().upper()
-    if not re.fullmatch(r"\d{15}|\d{17}[\dX]", s):
-        raise ValueError("身份证号格式不正确")
-    if len(s) == 15:
-        birth = "19" + s[6:12]
-        birth = f"{birth[0:4]}-{birth[4:6]}-{birth[6:8]}"
-        gender = "1" if int(s[-1]) % 2 else "2"
-    else:
-        birth = f"{s[6:10]}-{s[10:12]}-{s[12:14]}"
-        gender = "1" if int(s[16]) % 2 else "2"
-        weights = [7, 9, 10, 5, 8, 4, 2, 1, 6, 3, 7, 9, 10, 5, 8, 4, 2]
-        checks = "10X98765432"
-        total = sum(int(s[i]) * weights[i] for i in range(17))
-        if checks[total % 11] != s[17]:
-            raise ValueError("身份证号校验位不正确")
-    try:
-        datetime.strptime(birth, "%Y-%m-%d")
-    except ValueError:
-        raise ValueError("身份证号中的出生日期无效")
-    return birth, gender
+# 身份证解析统一走 validators.parse_id_card（注册 / 就诊人管理共用）
+_parse_id_card = parse_id_card
 
 
 def _login_response(account_no: str, patient: dict) -> dict:
@@ -126,7 +104,7 @@ def patient_register(payload: RegisterIn):
     id_no = payload.id_card_no.strip().upper()
     name = payload.patient_name.strip()
 
-    if not re.fullmatch(r"1[3-9]\d{9}", account):
+    if not is_valid_phone(account):
         raise HTTPException(400, {"code": "BAD_PHONE", "message": "请输入正确的 11 位手机号"})
     if not name:
         raise HTTPException(400, {"code": "BAD_NAME", "message": "请输入真实姓名"})

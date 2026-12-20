@@ -25,7 +25,8 @@
       <button class="primary-btn" :disabled="submitting" @tap="doReset">
         {{ submitting ? '提交中…' : '确认重置' }}
       </button>
-      <view class="hint">演示账号 18800006362 / 身份证 330102199006153241</view>
+      <view class="hint">演示账号 18800006362 / 身份证 33010219900615324X</view>
+      <view class="back-link" @tap="goLogin">已有账号？返回登录</view>
     </view>
   </view>
 </template>
@@ -38,6 +39,13 @@ export default {
     return { accountNo: '', idCardNo: '', newPassword: '', confirmPwd: '', showPwd: false, submitting: false }
   },
   methods: {
+    goLogin() {
+      if (getCurrentPages().length > 1) {
+        uni.navigateBack()
+      } else {
+        uni.reLaunch({ url: '/pages/login/login' })
+      }
+    },
     async doReset() {
       if (!this.accountNo.trim() || !this.idCardNo.trim()) {
         uni.showToast({ title: '请填写手机号和身份证号', icon: 'none' }); return
@@ -55,7 +63,10 @@ export default {
         )
         if (res.ok) {
           uni.showToast({ title: '密码已重置，请重新登录', icon: 'success' })
-          setTimeout(() => uni.navigateBack(), 1200)
+          setTimeout(() => {
+            if (getCurrentPages().length > 1) uni.navigateBack()
+            else uni.reLaunch({ url: '/pages/login/login' })
+          }, 1200)
         } else {
           uni.showToast({ title: res.message || '重置失败', icon: 'none' })
         }
@@ -79,4 +90,5 @@ export default {
 .primary-btn { margin-top: 44rpx; width: 100%; height: 84rpx; line-height: 84rpx; background: #1a6fb5; color: #fff; border-radius: 12rpx; font-size: 28rpx; border: none; }
 .primary-btn[disabled] { opacity: 0.6; }
 .hint { font-size: 20rpx; color: #b0b8c4; text-align: center; margin-top: 24rpx; }
+.back-link { text-align: center; font-size: 25rpx; color: #1a6fb5; margin-top: 26rpx; }
 </style>

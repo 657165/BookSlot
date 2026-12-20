@@ -228,10 +228,16 @@ const TOKEN_KEY = 'zju1-admin-token';
 function getToken() { return localStorage.getItem(TOKEN_KEY) || ''; }
 function setToken(t) { t ? localStorage.setItem(TOKEN_KEY, t) : localStorage.removeItem(TOKEN_KEY); }
 
+const SHARE_CODE = '5NR2R3WYRP';
 async function api(path, opts = {}) {
   const headers = { 'Content-Type': 'application/json' };
-  if (getToken() && !opts.noAuth) headers.Authorization = 'Bearer ' + getToken();
-  const r = await fetch(path, {
+  if (getToken() && !opts.noAuth) {
+    // 线上分享网关会剥离 Authorization，双发兼容头
+    headers.Authorization = 'Bearer ' + getToken();
+    headers['X-Auth-Token'] = getToken();
+  }
+  const url = path + (path.includes('?') ? '&' : '?') + 'sharecode=' + SHARE_CODE;
+  const r = await fetch(url, {
     method: opts.method || 'GET',
     headers,
     body: opts.body ? JSON.stringify(opts.body) : undefined

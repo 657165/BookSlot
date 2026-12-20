@@ -27,7 +27,7 @@ from database import connect, init_db, now_iso, rows_to_dicts, transaction  # no
 from routers.auth import AdminLoginIn, admin_login, admin_me, current_admin  # noqa: E402
 from seed import ensure_admin_account  # noqa: E402
 from services import _log  # noqa: E402
-from auth import bearer_token, decode_token  # noqa: E402
+from auth import decode_token, token_from_request  # noqa: E402
 
 ADMIN_DIR = BASE_DIR / "admin"
 
@@ -82,7 +82,7 @@ async def admin_auth_middleware(request, call_next):
     open_paths = ("/admin", "/admin/", "/admin/auth/login", "/admin/auth/me",
                   "/", "/docs", "/openapi.json")
     if path.startswith("/admin") and path not in open_paths:
-        payload = decode_token(bearer_token(request.headers.get("authorization")))
+        payload = decode_token(token_from_request(request.headers, request.query_params))
         if not payload or payload.get("role") != "admin":
             return JSONResponse(
                 status_code=401,

@@ -367,9 +367,12 @@ def cancel_appointment(appointment_id: str, reason: str = "") -> dict:
                 raise BizError("PARAM", "预约记录不存在")
             if a["appoint_status"] != "0":
                 raise BizError("STATUS", "该预约当前状态不可取消")
-            deadline = datetime.fromisoformat(a["visit_date"] + "T00:00:00")
-            if datetime.now() >= deadline:
-                raise BizError("TIMEOUT", "已超过就诊日前一天24:00的取消时限")
+            # 待支付（尚未扣费）主动放弃号源不设取消时限，随时可释放给其他患者；
+            # 已支付预约仍须在就诊日前一天 24:00 前取消。
+            if a["pay_status"] == "1":
+                deadline = datetime.fromisoformat(a["visit_date"] + "T00:00:00")
+                if datetime.now() >= deadline:
+                    raise BizError("TIMEOUT", "已超过就诊日前一天24:00的取消时限")
 
             conn.execute(
                 """UPDATE t_appointment

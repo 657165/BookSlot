@@ -8,7 +8,7 @@
     <view class="card" v-if="a.appointment_id">
       <view class="section-title">预约信息</view>
       <view class="info-row"><text class="label">预约编号</text><text class="val code">{{ a.appointment_id }}</text></view>
-      <view class="info-row"><text class="label">下单时间</text><text class="val">{{ a.appoint_time }}</text></view>
+      <view class="info-row"><text class="label">下单时间</text><text class="val">{{ fmt(a.appoint_time) }}</text></view>
       <view class="info-row"><text class="label">就诊人</text><text class="val">{{ patient.patient_name }} <text class="tag" v-if="patient.id_card_no">已实名</text></text></view>
 
       <view class="divider"></view>
@@ -37,7 +37,7 @@
         如需取消，请在就诊日前一天24:00前办理。取消后号源将实时释放，逾期不可线上取消。
       </view>
       <view class="tip-box cancel-tip" v-if="a.appoint_status === '1' && a.cancel_reason">
-        已取消 · 原因：{{ a.cancel_reason }} · {{ a.cancel_time }}
+        已取消 · 原因：{{ a.cancel_reason }} · {{ fmt(a.cancel_time) }}
       </view>
     </view>
 
@@ -70,6 +70,7 @@
 <script>
 import { db } from '../../utils/db'
 import store from '../../store'
+import formatDateTime from '../../utils/format'
 
 // 与后端兜底清理口径一致
 const PAY_TIMEOUT_MINUTES = 15
@@ -143,6 +144,7 @@ export default {
       }
     },
     go(url) { uni.navigateTo({ url }) },
+    fmt: formatDateTime,
     goPay() { uni.navigateTo({ url: '/pages/payment/payment?id=' + this.id }) },
     statusLabel(s) { return { '0': '待就诊', '1': '已取消', '2': '已过期', '3': '已冻结' }[s] || '未知' },
     payLabel(s) { return { '0': '待支付', '1': '已支付', '2': '已退费', '3': '无需支付' }[s] || '-' },

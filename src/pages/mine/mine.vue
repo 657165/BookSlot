@@ -39,14 +39,11 @@
       <view class="menu-item" @tap="go('/pages/notice/notice')">
         <text class="menu-icon gray">?</text><text class="menu-text">预约挂号须知</text><text class="arrow">›</text>
       </view>
-      <view class="menu-item" @tap="changePwd">
+      <view class="menu-item" @tap="go('/pages/change-password/change-password')">
         <text class="menu-icon gray">⚿</text><text class="menu-text">修改密码</text><text class="arrow">›</text>
       </view>
       <view class="menu-item" @tap="go('/pages/reset-password/reset-password')">
         <text class="menu-icon gray">⚿</text><text class="menu-text">忘记密码</text><text class="arrow">›</text>
-      </view>
-      <view class="menu-item" @tap="resetData">
-        <text class="menu-icon gray">↺</text><text class="menu-text">重置演示数据</text><text class="arrow">›</text>
       </view>
       <view class="menu-item" @tap="doLogout">
         <text class="menu-icon gray">⇥</text><text class="menu-text">退出登录</text><text class="arrow">›</text>
@@ -55,17 +52,17 @@
 
     <view class="footer-text">浙大一院预约挂号系统 · 演示版<br/>本系统仅实现预约与取消，线下就诊环节不在范围内</view>
 
-    <view class="bottom-bar">
-      <button class="primary-btn" @tap="goHome">返回首页</button>
-    </view>
+    <AppTabbar current="mine" />
   </view>
 </template>
 
 <script>
-import { db, resetDB } from '../../utils/db'
+import { db } from '../../utils/db'
 import store from '../../store'
+import AppTabbar from '../../components/AppTabbar.vue'
 
 export default {
+  components: { AppTabbar },
   computed: {
     accountNo() { return store.state.accountNo },
     displayAccount() { return store.state.displayAccount || store.state.accountNo },
@@ -77,56 +74,11 @@ export default {
   },
   methods: {
     go(url) { uni.navigateTo({ url }) },
-    goHome() { uni.reLaunch({ url: '/pages/index/index' }) },
     doLogout() {
       uni.showModal({
         title: '退出登录',
         content: '确认退出当前账号？',
         success: async (res) => { if (res.confirm) await store.logout() }
-      })
-    },
-    changePwd() {
-      uni.showModal({
-        title: '修改密码',
-        editable: true,
-        placeholderText: '请输入原密码',
-        confirmText: '下一步',
-        success: (r1) => {
-          if (!r1.confirm || !r1.content) return
-          const oldPwd = r1.content.trim()
-          uni.showModal({
-            title: '设置新密码',
-            editable: true,
-            placeholderText: '新密码至少6位',
-            confirmText: '确认修改',
-            success: async (r2) => {
-              if (!r2.confirm || !r2.content) return
-              const result = await store.changePassword(oldPwd, r2.content.trim())
-              if (result.ok) {
-                uni.showToast({ title: '密码已修改', icon: 'success' })
-              } else {
-                uni.showToast({ title: result.message || '修改失败', icon: 'none' })
-              }
-            }
-          })
-        }
-      })
-    },
-    resetData() {
-      uni.showModal({
-        title: '重置演示数据',
-        content: '将清空所有预约、取消记录与消息，恢复到初始演示数据。确认重置？',
-        confirmText: '确认重置',
-        success: async (res) => {
-          if (!res.confirm) return
-          try {
-            await resetDB()
-            uni.showToast({ title: '已重置', icon: 'success' })
-            setTimeout(() => uni.reLaunch({ url: '/pages/index/index' }), 900)
-          } catch (e) {
-            uni.showToast({ title: '重置失败，请检查后端服务', icon: 'none' })
-          }
-        }
       })
     }
   }
@@ -134,7 +86,7 @@ export default {
 </script>
 
 <style scoped>
-.page { min-height: 100vh; background: #f4f7fa; padding-bottom: 140rpx; }
+.page { min-height: 100vh; background: #f4f7fa; padding-bottom: calc(140rpx + env(safe-area-inset-bottom)); }
 .hero { background: linear-gradient(135deg, #1a6fb5, #4a97d0); padding: 64rpx 32rpx 88rpx; color: #fff; display: flex; align-items: center; }
 .avatar { width: 112rpx; height: 112rpx; border-radius: 50%; background: rgba(255,255,255,0.25); border: 4rpx solid #fff; display: flex; align-items: center; justify-content: center; font-size: 48rpx; font-weight: 700; }
 .user-info { margin-left: 24rpx; }
@@ -155,6 +107,4 @@ export default {
 .arrow { font-size: 34rpx; color: #cbd5e1; }
 .badge { background: #e15454; color: #fff; font-size: 18rpx; border-radius: 999rpx; padding: 2rpx 10rpx; margin-right: 10rpx; }
 .footer-text { text-align: center; font-size: 20rpx; color: #b0b8c4; line-height: 1.8; margin: 32rpx 0; }
-.bottom-bar { position: fixed; left: 0; right: 0; bottom: 0; background: #fff; padding: 18rpx 24rpx calc(18rpx + env(safe-area-inset-bottom)); }
-.primary-btn { background: #1a6fb5; color: #fff; border-radius: 12rpx; height: 80rpx; line-height: 80rpx; font-size: 28rpx; border: none; }
 </style>

@@ -103,6 +103,27 @@ def bearer_token(authorization: str | None) -> str | None:
     return None
 
 
+def token_from_request(headers, query_params=None, authorization: str | None = None) -> str | None:
+    """从请求中提取 JWT。
+
+    线上分享网关会注入自己的 Authorization 头（覆盖/占用标准头），因此
+    优先读取自定义头 X-Auth-Token / X-Token 与查询参数 token，最后才回退
+    到标准 Authorization（本地直连开发时仍走标准头）。
+    """
+    raw = headers.get("x-auth-token") or headers.get("x-token")
+    if raw:
+        raw = raw.strip()
+        tok = bearer_token(raw) or raw
+        if tok:
+            return tok
+    if query_params is not None:
+        q = query_params.get("token")
+        if q:
+            return str(q).strip()
+    auth_val = authorization if authorization is not None else headers.get("authorization")
+    return bearer_token(auth_val)
+
+
 def patient_token(account_no: str, patient_id: str = "") -> str:
     return issue_token({
         "sub": account_no, "role": "patient",

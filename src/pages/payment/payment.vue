@@ -43,6 +43,10 @@
 
     <view class="tip card">
       <text>请在 15 分钟内完成支付，超时号源将自动释放。支付成功后可在「我的预约」查看。</text>
+      <view class="cancel-entry" v-if="canCancel" @tap="cancelPay">
+        <text>不打算支付了？取消本次预约，释放号源</text>
+        <text class="cancel-arrow">›</text>
+      </view>
     </view>
 
     <view class="bottom-bar">
@@ -53,7 +57,7 @@
     </view>
 
     <!-- 超时弹层：告知号源已释放 -->
-    <view class="mask" v-if="showTimeout">
+    <view class="mask" v-if="showTimeout && !cancelled">
       <view class="success-box">
         <view class="timeout-icon">!</view>
         <view class="success-title">支付超时</view>
@@ -61,6 +65,18 @@
           超过 {{ PAY_TIMEOUT_MINUTES }} 分钟未完成支付，号源已自动释放，请重新预约。
         </view>
         <button class="primary-btn" @tap="goRepick">重新预约</button>
+      </view>
+    </view>
+
+    <!-- 主动取消弹层：号源已释放，未发生扣费 -->
+    <view class="mask" v-if="cancelled">
+      <view class="success-box">
+        <view class="cancel-icon">✓</view>
+        <view class="success-title">已取消支付</view>
+        <view class="timeout-desc">
+          本次预约已取消，号源已释放给其他患者；尚未支付，不会产生任何费用。
+        </view>
+        <button class="primary-btn" @tap="goAppointments">查看我的预约</button>
       </view>
     </view>
 
@@ -90,6 +106,8 @@ export default {
       id: '',
       channel: '1',
       paying: false,
+      cancelling: false,
+      cancelled: false,
       showSuccess: false,
       showTimeout: false,
       now: Date.now(),
@@ -114,6 +132,12 @@ export default {
     },
     paid() {
       return this.appointment.pay_status === '1' || this.appointment.pay_status === '2'
+    },
+    /** 仅待支付且未超时可主动取消（放弃号源） */
+    canCancel() {
+      const a = this.appointment
+      return !!a.appointment_id && a.appoint_status === '0' && a.pay_status === '0'
+        && !this.paid && !this.expired && !this.cancelled
     },
     /** 剩余毫秒：基于下单时间 + 15 分钟 */
     remainMs() {
@@ -179,6 +203,44 @@ export default {
     goRepick() {
       this.showTimeout = false
       uni.reLaunch({ url: '/pages/index/index' })
+    },
+    cancelPay() {
+      if (!this.canCancel || this.cancelling) return
+      uni.showModal({
+        title: '取消支付',
+        content: '取消后本次预约将作废，号源立即释放给其他患者；尚未支付，不会产生任何费用。确认取消？',
+        confirmText: '取消预约',
+        cancelText: '继续支付',
+        confirmColor: '#e15454',
+        success: (r) => { if (r.confirm) this.doCancelPay() }
+      })
+    },
+    async doCancelPay() {
+      if (this.cancelling || !this.canCancel) return
+      this.cancelling = true
+      this.clearTimer()
+      try {
+        const res = await store.cancelAppointment(this.id, '待支付主动取消（放弃号源）')
+        if (!res.ok) {
+          if (res.code === 'STATUS' || res.code === 'TIMEOUT') {
+            // 可能已被超时清理或已取消：同步状态后按最新状态展示
+            await store.refresh()
+            this.tick()
+          } else {
+            this.startTimer()
+          }
+          uni.showModal({ title: '取消失败', content: res.message || '请稍后重试', showCancel: false })
+          return
+        }
+        this.showTimeout = false
+        this.cancelled = true
+      } finally {
+        this.cancelling = false
+      }
+    },
+    goAppointments() {
+      this.cancelled = false
+      uni.reLaunch({ url: '/pages/appointments/appointments' })
     },
     async doPay() {
       if (this.paying || this.expired || this.paid) return
@@ -250,5 +312,8 @@ export default {
 .countdown.expired { color: #c53030; background: #fdeaea; font-weight: 600; }
 .cd-time { font-size: 28rpx; font-weight: 700; font-family: monospace; color: #e15454; margin-left: 8rpx; }
 .timeout-icon { width: 100rpx; height: 100rpx; line-height: 100rpx; margin: 0 auto 24rpx; border-radius: 50%; background: #fdeaea; color: #c53030; font-size: 52rpx; font-weight: 700; }
+.cancel-icon { width: 100rpx; height: 100rpx; line-height: 100rpx; margin: 0 auto 24rpx; border-radius: 50%; background: #eef2f6; color: #6b7280; font-size: 52rpx; font-weight: 700; }
+.cancel-entry { display: flex; align-items: center; justify-content: space-between; margin-top: 18rpx; padding-top: 18rpx; border-top: 2rpx solid #f3e2bf; color: #c53030; font-size: 23rpx; font-weight: 600; }
+.cancel-arrow { font-size: 30rpx; line-height: 1; margin-left: 12rpx; }
 .timeout-desc { font-size: 25rpx; color: #6b7280; line-height: 1.7; margin: 16rpx 0 32rpx; }
 </style>

@@ -16,7 +16,12 @@
       </view>
       <view class="form-item">
         <text class="form-label">身份证号 <text class="required">*</text></text>
-        <input class="form-input" v-model="form.id_card_no" placeholder="请输入18位身份证号" maxlength="18" />
+        <input class="form-input" v-model="form.id_card_no" :disabled="!!id"
+          placeholder="请输入18位身份证号" maxlength="18" />
+      </view>
+      <view class="form-item" v-if="id">
+        <text class="form-label"></text>
+        <text class="form-hint">证件号不可修改</text>
       </view>
       <view class="form-item">
         <text class="form-label">手机号 <text class="required">*</text></text>
@@ -24,14 +29,11 @@
       </view>
       <view class="form-item">
         <text class="form-label">性别</text>
-        <radio-group class="radio-group" @change="form.gender = $event.detail.value">
-          <label class="radio-label"><radio value="1" :checked="form.gender === '1'" />男</label>
-          <label class="radio-label"><radio value="2" :checked="form.gender === '2'" />女</label>
-        </radio-group>
+        <view class="picker-value">{{ idInfo.ok ? (idInfo.gender === '1' ? '男' : '女') : '由身份证自动识别' }}</view>
       </view>
       <view class="form-item">
         <text class="form-label">出生日期</text>
-        <input class="form-input" v-model="form.birth_date" placeholder="如 1995-06-01" />
+        <view class="picker-value">{{ idInfo.ok ? idInfo.birth : '由身份证自动识别' }}</view>
       </view>
       <view class="form-item">
         <text class="form-label">与本人关系</text>
@@ -59,6 +61,7 @@
 <script>
 import { db } from '../../utils/db'
 import store, { canSetSelf } from '../../store'
+import { isValidPhone, parseIdCard } from '../../utils/idcard'
 
 export default {
   data() {
@@ -66,21 +69,24 @@ export default {
       id: '',
       agreed: false,
       form: {
-        patient_name: '', id_card_no: '', phone: '', gender: '1',
-        birth_date: '', relation: '2'
+        patient_name: '', id_card_no: '', phone: '', relation: '2'
       }
+    }
+  },
+  computed: {
+    idInfo() {
+      return parseIdCard(this.form.id_card_no)
     }
   },
   onLoad(options) {
     this.id = options.id || ''
+    uni.setNavigationBarTitle({ title: this.id ? '编辑就诊人' : '新增就诊人' })
     if (this.id) {
       const p = db().t_patient.find(x => x.patient_id === this.id)
       if (p) {
         this.form.patient_name = p.patient_name
         this.form.id_card_no = p.id_card_no
         this.form.phone = p.phone
-        this.form.gender = p.gender || '1'
-        this.form.birth_date = p.birth_date || ''
         this.form.relation = p.relation || '2'
       }
     }
@@ -88,19 +94,27 @@ export default {
   methods: {
     async save() {
       const f = this.form
-      if (!f.patient_name.trim()) { uni.showToast({ title: '请输入姓名', icon: 'none' }); return }
-      if (!/^\d{17}[\dXx]$/.test(f.id_card_no)) { uni.showToast({ title: '身份证号格式不正确', icon: 'none' }); return }
-      if (!/^1\d{10}$/.test(f.phone)) { uni.showToast({ title: '手机号格式不正确', icon: 'none' }); return }
+      const name = f.patient_name.trim()
+      if (!name) { uni.showToast({ title: '请输入姓名', icon: 'none' }); return }
+      const idCheck = parseIdCard(f.id_card_no)
+      if (!idCheck.ok) { uni.showToast({ title: idCheck.message, icon: 'none' }); return }
+      if (!isValidPhone(f.phone)) { uni.showToast({ title: '请输入正确的 11 位手机号', icon: 'none' }); return }
       if (!this.agreed) { uni.showToast({ title: '请勾选实名制协议', icon: 'none' }); return }
       if (f.relation === '1' && !canSetSelf(this.id)) {
         uni.showToast({ title: '已存在本人，不能重复添加', icon: 'none' }); return
       }
+      // 性别 / 出生日期由后端按身份证号统一推导（与注册一致）
+      const payload = {
+        patient_name: name,
+        phone: f.phone.trim(),
+        relation: f.relation
+      }
       try {
         if (this.id) {
-          await store.updatePatient(this.id, { ...f })
+          await store.updatePatient(this.id, payload)
           uni.showToast({ title: '修改成功', icon: 'success' })
         } else {
-          await store.addPatient({ ...f })
+          await store.addPatient({ ...payload, id_card_no: f.id_card_no.trim().toUpperCase() })
           uni.showToast({ title: '新增成功', icon: 'success' })
         }
         setTimeout(() => uni.navigateBack(), 1000)
@@ -125,6 +139,8 @@ export default {
 .form-label { font-size: 25rpx; color: #4b5563; flex-shrink: 0; }
 .required { color: #e15454; }
 .form-input { flex: 1; text-align: right; font-size: 25rpx; color: #1f2937; margin-left: 24rpx; }
+.form-input[disabled] { color: #9ca3af; }
+.form-hint { flex: 1; text-align: right; font-size: 21rpx; color: #9ca3af; }
 .picker-value { font-size: 25rpx; color: #1f2937; }
 .radio-group { display: flex; gap: 24rpx; }
 .radio-label { font-size: 24rpx; color: #4b5563; display: flex; align-items: center; }
